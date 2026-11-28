@@ -169,8 +169,9 @@ public class StudentController {
     }
 
     /**
-     * Guruhga qo'shishdan oldin tekshiruv (frontend formani saqlashdan oldin): o'quvchi boshqa faol guruhda yoki oxirgi 7
-     * kunda boshqa guruhdan chiqqan va u yerda ishlatilmagan summa qolgan bo'lsa — {@code USE_TRANSFER} ogohlantirishi.
+     * Guruhga qo'shishdan oldin tekshiruv (frontend formani saqlashdan oldin): balansi qolgan muzlatilgan yozilma —
+     * {@code USE_RESUME}; o'quvchi boshqa faol guruhda yoki oxirgi 7 kunda boshqa guruhdan chiqqan va u yerda
+     * ishlatilmagan summa qolgan bo'lsa — {@code USE_TRANSFER} ogohlantirishi.
      * Bloklamaydi, hech narsa yozmaydi.
      */
     @GetMapping(value = "/{id:\\d+}/add-to-group-check")
@@ -182,7 +183,7 @@ public class StudentController {
             @org.springframework.format.annotation.DateTimeFormat(
                 iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE) java.time.LocalDate paymentStartDate) {
         return ResponseEntity.ok(ApiResponse.success(new ManualTransferDtos.AddToGroupCheck(id, groupId,
-            transferAdvisor.addToGroupWarnings(id, groupId, paymentStartDate))));
+            transferAdvisor.addToGroupAdvice(id, groupId, paymentStartDate))));
     }
 
     @PostMapping("/{id}/transfer-group")

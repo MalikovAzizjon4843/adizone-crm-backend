@@ -32,6 +32,19 @@ public interface StudentGroupRepository extends JpaRepository<StudentGroup, Long
     List<Long> findStudentIdsWithTransferredExit(@Param(value = "from") LocalDate from, @Param(value = "to") LocalDate to);
 
     /**
+     * Qo'lda ko'chirishni aniqlash (FROZEN_READD manbasi): {@code [from, to]} oralig'ida muzlatilgan (exit_reason_code
+     * FROZEN; eski yozuvlarda kod yo'q — exit_reason FROZEN) va hozir ham yopiq yozilmalarning o'quvchilari.
+     */
+    @Query(value = """
+        SELECT DISTINCT sg.student.id FROM StudentGroup sg
+        WHERE (sg.isActive = false OR sg.isActive IS NULL)
+          AND (sg.exitReasonCode = com.crm.entity.enums.ExitReasonCode.FROZEN
+               OR (sg.exitReasonCode IS NULL AND UPPER(TRIM(sg.exitReason)) = 'FROZEN'))
+          AND COALESCE(sg.exitDate, sg.leaveDate) BETWEEN :from AND :to
+        """)
+    List<Long> findStudentIdsWithFrozenExit(@Param(value = "from") LocalDate from, @Param(value = "to") LocalDate to);
+
+    /**
      * Kutilayotgan to'lovlar (R2, billing-v2 §14.2): hisoblanadigan bo'lishi mumkin bo'lgan yozilmalar — faol,
      * muzlatilmagan, sinovda emas, guruh ACTIVE/FORMING, o'quvchi ACTIVE. Aniq shart — {@code BillingStatusService.isBillingOpen}.
      */

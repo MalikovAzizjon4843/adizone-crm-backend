@@ -16,7 +16,10 @@
 >
 > **Kod ishidan oldin bajariladigan qadamlar:**
 > 1. `@BotFather` → `/revoke` — yangi token olinadi.
-> 2. `application.yml` → `bot-token: ${TELEGRAMgit status --short_BOT_TOKEN:}`, `enabled: ${TELEGRAM_ENABLED:false}`.
+> 2. `application.yml` → `bot-token: ${TELEGRAMgit status --shortcd E:\Projects\adizone\adizone-crm-backend
+git status
+git add -A
+git commit -m "fix(billing): FROZEN_READD detection and repair, USE_RESUME warning"_BOT_TOKEN:}`, `enabled: ${TELEGRAM_ENABLED:false}`.
 > 3. Yangi token faqat `crm.env` da saqlanadi.
 >
 > Git tarixini tozalash (`git filter-repo`) — ixtiyoriy: token bekor qilingach eski qiymat zararsiz. Bu hujjatda token qiymati keltirilmagan.

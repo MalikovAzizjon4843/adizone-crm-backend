@@ -158,7 +158,7 @@ public class GroupController {
             @Valid @RequestBody StudentGroupRequest request) {
         var warnings = groupService.addStudentToGroup(request);
         String message = "O'quvchi guruhga qo'shildi";
-        // meta.warnings (USE_TRANSFER) — bloklamaydi; bo'sh bo'lsa javob avvalgidek
+        // meta.warnings (USE_RESUME, USE_TRANSFER) — bloklamaydi; bo'sh bo'lsa javob avvalgidek
         return ResponseEntity.status(HttpStatus.CREATED)
             .body(withWarnings(ApiResponse.success(message, "OK"), warnings));
     }
@@ -202,7 +202,7 @@ public class GroupController {
     }
 
     private static <T> ApiResponse<T> withWarnings(ApiResponse<T> response,
-                                                   List<com.crm.dto.response.ManualTransferDtos.TransferWarning> warnings) {
+                                                   List<? extends com.crm.dto.response.ManualTransferDtos.Warning> warnings) {
         if (warnings != null && !warnings.isEmpty()) {
             response.setMeta(java.util.Map.of("warnings", warnings));
         }

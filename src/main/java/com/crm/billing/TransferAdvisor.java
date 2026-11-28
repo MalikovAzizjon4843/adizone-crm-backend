@@ -1,10 +1,13 @@
 package com.crm.billing;
 
+import com.crm.dto.response.ManualTransferDtos.ResumeWarning;
 import com.crm.dto.response.ManualTransferDtos.TransferWarning;
+import com.crm.dto.response.ManualTransferDtos.Warning;
 import com.crm.entity.Group;
 import com.crm.entity.StudentGroup;
 import com.crm.entity.enums.ExitReasonCode;
 import com.crm.exception.CodedException;
+import com.crm.repository.BalanceTransactionRepository;
 import com.crm.repository.GroupRepository;
 import com.crm.repository.StudentGroupRepository;
 import lombok.RequiredArgsConstructor;
@@ -20,7 +23,7 @@ import java.util.List;
 
 /**
  * Qo'lda ko'chirishning oldini olish (bloklamaydi): guruhga qo'shishda va TRANSFERRED sabab bilan chiqarishda
- * {@code USE_TRANSFER} ogohlantirishi. Summa — {@link EnrollmentLifecycleService#planProspective} /
+ * {@code USE_TRANSFER} ogohlantirishi; guruhga qo'shishda balansi qolgan muzlatilgan yozilma bo'lsa — {@code USE_RESUME}. Summa — {@link EnrollmentLifecycleService#planProspective} /
  * {@link EnrollmentLifecycleService#planMerge} (transfer qoidasi): transfer'siz qilinsa ikki marta hisoblanadigan
  * yoki eski yozilmada ko'chmay qoladigan summa.
  */
@@ -29,12 +32,60 @@ import java.util.List;
 public class TransferAdvisor {
 
     public static final String USE_TRANSFER = "USE_TRANSFER";
+    public static final String USE_RESUME = "USE_RESUME";
     public static final int RECENT_EXIT_DAYS = 7;
 
     private final StudentGroupRepository studentGroupRepository;
     private final GroupRepository groupRepository;
     private final EnrollmentLifecycleService lifecycle;
     private final BillingStatusService statusService;
+    private final BalanceTransactionRepository transactionRepository;
+
+    /**
+     * Guruhga qo'shishdagi barcha ogohlantirishlar ({@code POST /api/groups/students} → {@code meta.warnings},
+     * {@code GET /api/students/{id}/add-to-group-check}): avval {@code USE_RESUME}, keyin {@code USE_TRANSFER}. Yozmaydi.
+     */
+    @Transactional(readOnly = true)
+    public List<Warning> addToGroupAdvice(Long studentId, Long groupId, LocalDate paymentStart) {
+        List<Warning> out = new ArrayList<>(resumeWarnings(studentId, groupId));
+        out.addAll(addToGroupWarnings(studentId, groupId, paymentStart));
+        return out;
+    }
+
+    /**
+     * {@code USE_RESUME}: o'quvchida balansi (ledger) 0 bo'lmagan muzlatilgan yozilma bor (istalgan guruhda, shu guruhda
+     * ham). Qayta qo'shilsa balans muzlatilgan yozilmada qoladi va yangi yozilma alohida hisoblanadi; "Muzlatishdan
+     * chiqarish" (faqat o'sha guruhga) balansni saqlab davom ettiradi. Bloklamaydi.
+     */
+    @Transactional(readOnly = true)
+    public List<ResumeWarning> resumeWarnings(Long studentId, Long groupId) {
+        List<ResumeWarning> out = new ArrayList<>();
+        List<StudentGroup> all = studentGroupRepository.findByStudentId(studentId).stream()
+            .sorted(Comparator.comparing(StudentGroup::getId)).toList();
+        for (StudentGroup sg : all) {
+            if (Boolean.TRUE.equals(sg.getIsActive()) || !EnrollmentLifecycleService.isFrozen(sg)) {
+                continue;
+            }
+            BigDecimal balance = Money.nz(transactionRepository.sumAmountByStudentGroupId(sg.getId()));
+            if (balance.signum() == 0) {
+                continue;
+            }
+            boolean same = sg.getGroup() != null && sg.getGroup().getId().equals(groupId);
+            LocalDate frozenFrom = sg.getFrozenFrom() != null ? sg.getFrozenFrom() : sg.getLeaveDate();
+            LocalDate earliest = lifecycle.resumeEarliestAnchor(sg);
+            String amount = Money.normalize(balance.abs()).toPlainString();
+            String message = "O'quvchi \"" + groupName(sg) + "\" guruhida muzlatilgan"
+                + (frozenFrom != null ? " (" + frozenFrom + " dan)" : "") + " va u yerda "
+                + (balance.signum() > 0 ? amount + " so'm ortiqcha to'lov" : amount + " so'm qarz") + " qolgan. "
+                + (same ? "Qayta qo'shish o'rniga \"Muzlatishdan chiqarish\" ni ishlating — balans saqlanib davom etadi"
+                    : "Avval shu guruhga \"Muzlatishdan chiqarish\", keyin kerak bo'lsa \"Guruhga ko'chirish\" — balans "
+                        + "yangi guruhga o'tadi");
+            out.add(new ResumeWarning(USE_RESUME, sg.getId(), sg.getGroup() != null ? sg.getGroup().getId() : null,
+                groupName(sg), Money.normalize(balance), frozenFrom,
+                earliest.equals(LocalDate.MIN) ? null : earliest, same, message));
+        }
+        return out;
+    }
 
     /**
      * Guruhga qo'shishdan oldin: o'quvchi hozir boshqa faol guruhda (har biri — ogohlantirish) yoki oxirgi 7 kunda boshqa

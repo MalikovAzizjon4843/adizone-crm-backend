@@ -10,6 +10,7 @@ import com.crm.dto.response.ManualTransferDtos.PeriodState;
 import com.crm.dto.response.ManualTransferDtos.RepairResult;
 import com.crm.dto.response.ManualTransferDtos.RepairRow;
 import com.crm.dto.response.ManualTransferDtos.Row;
+import com.crm.dto.response.ManualTransferDtos.Source;
 import com.crm.entity.Student;
 import com.crm.entity.StudentGroup;
 import com.crm.exception.CodedException;
@@ -33,7 +34,9 @@ import java.util.Map;
 
 /**
  * {@code POST /api/admin/repair/merge-into-transfer} (SA): qo'lda ko'chirishni transfer natijasiga tenglash.
- * Hisob — {@link EnrollmentLifecycleService#mergeManualTransfer} (transfer servisi, parallel hisob yo'q).
+ * Hisob — {@link EnrollmentLifecycleService#mergeManualTransfer} (transfer servisi, parallel hisob yo'q). Manba eski
+ * yozilmadan aniqlanadi: TRANSFERRED — transfer qoidasi; FROZEN_READD (muzlatilgan → qayta qo'shilgan) — resume qoidasi
+ * ({@link EnrollmentLifecycleService#resumeEarliestAnchor}).
  *
  * <ul>
  *   <li>Juftliklar o'quvchi bo'yicha guruhlanadi va vaqt tartibida (eski yozilma chiqish sanasi, id) qo'llanadi —
@@ -64,7 +67,7 @@ public class ManualTransferRepairService {
 
     @Audited(action = AuditAction.REPAIR_MANUAL_TRANSFER, entity = "StudentGroup",
         summary = "'Qo''lda ko''chirish transfer''ga tenglandi: ' + #result.applied() + ' juftlik, kredit '"
-            + " + #result.totalCredit() + ' so''m'")
+            + " + #result.totalCredit() + ' so''m (manba: ' + #result.sources() + ')'")
     public RepairResult repair(ManualTransferRepairRequest request, boolean dryRun) {
         if (dryRun) {
             AuditContext.skip();
@@ -92,14 +95,23 @@ public class ManualTransferRepairService {
         if (!dryRun) {
             AuditContext.change("applied", null, applied);
             AuditContext.change("totalCredit", null, Money.normalize(total).toPlainString());
+            AuditContext.change("sources", null, sources(rows));
             AuditContext.change("pairs", null, rows.stream()
-                .map(r -> "sg#" + r.oldEnrollmentId() + "→sg#" + r.newEnrollmentId() + " " + r.status()
+                .map(r -> (r.source() != null ? r.source().name() + " " : "")
+                    + "sg#" + r.oldEnrollmentId() + "→sg#" + r.newEnrollmentId() + " " + r.status()
                     + (r.reasonCode() != null ? " (" + r.reasonCode() + ")" : "")
                     + ("APPLIED".equals(r.status()) ? " " + r.credit().toPlainString() : ""))
                 .toList());
         }
         return new RepairResult(dryRun, targets.size(), applied, rows.size() - applied - failed, failed,
-            Money.normalize(total), rows);
+            Money.normalize(total), sources(rows), rows);
+    }
+
+    /** Qo'llangan juftliklar manbalari (audit va javob uchun), masalan {@code "FROZEN_READD"} yoki {@code "TRANSFERRED,FROZEN_READD"}. */
+    private static String sources(List<RepairRow> rows) {
+        String s = rows.stream().filter(r -> "APPLIED".equals(r.status()) && r.source() != null)
+            .map(r -> r.source().name()).distinct().sorted().reduce((a, b) -> a + "," + b).orElse("");
+        return s.isEmpty() ? "-" : s;
     }
 
     // ── nishonlar ───────────────────────────────────────────────────────
@@ -192,8 +204,9 @@ public class ManualTransferRepairService {
         EnrollmentLifecycleService.MergePlan plan = outcome.plan();
         StudentGroup o = studentGroupRepository.findById(t.oldId()).orElseThrow();
         String name = name(o.getStudent());
+        Source source = plan != null ? plan.source() : EnrollmentLifecycleService.mergeSource(o);
         if (!outcome.applied()) {
-            return new RepairRow(t.studentId(), name, t.oldId(), t.newId(), "SKIPPED", outcome.skipReason(),
+            return new RepairRow(source, t.studentId(), name, t.oldId(), t.newId(), "SKIPPED", outcome.skipReason(),
                 ManualTransferDetectionService.reason(outcome.skipReason(), plan),
                 plan != null ? plan.mode().name() : null, plan != null ? plan.continuedAnchor() : null,
                 plan != null ? Money.normalize(plan.refundTotal()) : null,
@@ -201,8 +214,9 @@ public class ManualTransferRepairService {
                 plan != null ? Money.normalize(plan.credit()) : null, before, before);
         }
         PairState after = state(t.oldId(), t.newId());
-        return new RepairRow(t.studentId(), name, t.oldId(), t.newId(), "APPLIED", null,
-            "Transfer'ga tenglandi (" + plan.mode() + "): hisob " + plan.continuedAnchor() + " dan",
+        return new RepairRow(source, t.studentId(), name, t.oldId(), t.newId(), "APPLIED", null,
+            (source == Source.FROZEN_READD ? "Muzlatishdan chiqarishga tenglandi (" : "Transfer'ga tenglandi (")
+                + plan.mode() + "): hisob " + plan.continuedAnchor() + " dan",
             plan.mode().name(), plan.continuedAnchor(), Money.normalize(plan.refundTotal()),
             Money.normalize(plan.moved()), Money.normalize(plan.credit()), before, after);
     }
@@ -228,12 +242,12 @@ public class ManualTransferRepairService {
     }
 
     private static RepairRow skipped(Target t, String code) {
-        return new RepairRow(t.studentId(), null, t.oldId(), t.newId(), "SKIPPED", code,
+        return new RepairRow(null, t.studentId(), null, t.oldId(), t.newId(), "SKIPPED", code,
             ManualTransferDetectionService.reason(code, null), null, null, null, null, null, null, null);
     }
 
     private static RepairRow failed(Target t, RuntimeException e) {
-        return new RepairRow(t.studentId(), null, t.oldId(), t.newId(), "FAILED", "ERROR", e.getMessage(),
+        return new RepairRow(null, t.studentId(), null, t.oldId(), t.newId(), "FAILED", "ERROR", e.getMessage(),
             null, null, null, null, null, null, null);
     }
 

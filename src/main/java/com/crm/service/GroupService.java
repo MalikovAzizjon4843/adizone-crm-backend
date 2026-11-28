@@ -549,7 +549,7 @@ public class GroupService {
     @Audited(action = AuditAction.CREATE, entity = "StudentGroup",
         summary = "'O''quvchi guruhga qo''shildi'",
         entityId = "#request.groupId")
-    public List<com.crm.dto.response.ManualTransferDtos.TransferWarning> addStudentToGroup(StudentGroupRequest request) {
+    public List<com.crm.dto.response.ManualTransferDtos.Warning> addStudentToGroup(StudentGroupRequest request) {
         Student student = studentRepository.findById(request.getStudentId())
             .orElseThrow(() -> new ResourceNotFoundException("Student", request.getStudentId()));
         Group group = findById(request.getGroupId());
@@ -574,9 +574,10 @@ public class GroupService {
         PaymentType paymentType = request.getPaymentType() != null
             ? request.getPaymentType() : PaymentType.MONTHLY;
 
-        // Qo'lda ko'chirishning oldini olish (bloklamaydi): boshqa faol / yaqinda yopilgan yozilma — USE_TRANSFER
-        List<com.crm.dto.response.ManualTransferDtos.TransferWarning> warnings =
-            transferAdvisor.addToGroupWarnings(student.getId(), group.getId(), paymentStart);
+        // Qo'lda ko'chirishning oldini olish (bloklamaydi): balansli muzlatilgan yozilma — USE_RESUME;
+        // boshqa faol / yaqinda yopilgan yozilma — USE_TRANSFER
+        List<com.crm.dto.response.ManualTransferDtos.Warning> warnings =
+            transferAdvisor.addToGroupAdvice(student.getId(), group.getId(), paymentStart);
 
         BigDecimal fee = request.getMonthlyFee() != null
             ? request.getMonthlyFee()

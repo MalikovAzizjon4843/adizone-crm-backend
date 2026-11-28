@@ -2,6 +2,7 @@ package com.crm.billing;
 
 import com.crm.dto.response.BillingLineDto;
 import com.crm.dto.response.FreezeStudentResponse;
+import com.crm.dto.response.ManualTransferDtos.Source;
 import com.crm.entity.BalanceTransaction;
 import com.crm.entity.BillingPeriod;
 import com.crm.entity.Group;
@@ -341,13 +342,9 @@ public class EnrollmentLifecycleService {
             throw CodedException.badRequest("group.full", group.getMaxStudents());
         }
 
-        LocalDate frozenFrom = sg.getFrozenFrom() != null ? sg.getFrozenFrom() : sg.getLeaveDate();
         LocalDate anchor = paymentStartDate != null ? paymentStartDate : today;
         if (!isPerLesson(sg)) {
-            LocalDate earliest = earliestAnchor(sg);
-            if (frozenFrom != null && frozenFrom.isAfter(earliest)) {
-                earliest = frozenFrom;
-            }
+            LocalDate earliest = resumeEarliestAnchor(sg);
             if (anchor.isBefore(earliest)) {
                 throw new ConflictException("billing.anchor.overlap", earliest);
             }
@@ -372,6 +369,21 @@ public class EnrollmentLifecycleService {
             "Muzlatishdan chiqarildi: " + groupName(sg) + ", to'lov " + anchor + " dan", sg.getBalance());
         snapshotService.refresh(sg);
         return sg;
+    }
+
+    /**
+     * Resume qoidasi (§6.7): muzlatilgan SG qayta ochilganda eng erta ruxsat etilgan langar — {@link #earliestAnchor}
+     * (yozilgan davrlar bilan ustma-ust emas) va muzlatilgan kun (undan oldingi kunlar eski davrda qoplangan, muzlatish
+     * faqat shu kundan qaytargan). Muzlatishdan chiqarish ({@link #unfreeze}) va muzlatilgan → qayta qo'shilgan
+     * juftlikni tenglash ({@link #planMerge}, FROZEN_READD) — bitta qoida. Davr ham, sana ham bo'lmasa {@link LocalDate#MIN}.
+     */
+    public LocalDate resumeEarliestAnchor(StudentGroup sg) {
+        LocalDate earliest = earliestAnchor(sg);
+        LocalDate frozenFrom = sg.getFrozenFrom() != null ? sg.getFrozenFrom() : sg.getLeaveDate();
+        if (frozenFrom != null && frozenFrom.isAfter(earliest)) {
+            earliest = frozenFrom;
+        }
+        return earliest;
     }
 
     // ════════════════════════════════════════════════════════════════════
@@ -492,9 +504,9 @@ public class EnrollmentLifecycleService {
      *
      * @param credit yangi SG ga tushadigan sof kredit = refundTotal + moved ("ishlatilmagan summa"); ≤ 0 — ko'chadigan pul yo'q
      */
-    public record MergePlan(LocalDate transferDate, LocalDate continuedAnchor, MergeMode mode, boolean reanchor,
-                            List<MergeRefund> refunds, BigDecimal refundTotal, BigDecimal moved, BigDecimal credit,
-                            LocalDate laterPeriodStart) {
+    public record MergePlan(Source source, LocalDate transferDate, LocalDate continuedAnchor, MergeMode mode,
+                            boolean reanchor, List<MergeRefund> refunds, BigDecimal refundTotal, BigDecimal moved,
+                            BigDecimal credit, LocalDate laterPeriodStart) {
     }
 
     /** {@link #mergeManualTransfer} natijasi: {@code skipReason == null} — qo'llandi. */
@@ -512,9 +524,28 @@ public class EnrollmentLifecycleService {
         return from.getLeaveDate() != null ? from.getLeaveDate() : statusService.today();
     }
 
+    /** Juftlik manbasi eski yozilma holatidan: FROZEN sabab bilan muzlatilgan — FROZEN_READD, aks holda TRANSFERRED. */
+    public static Source mergeSource(StudentGroup from) {
+        return ManualTransferDetectionService.isFrozenExit(from) ? Source.FROZEN_READD : Source.TRANSFERRED;
+    }
+
+    /**
+     * Yangi SG qaysi sanadan hisoblanishi kerak edi: TRANSFERRED — transfer qoidasi ({@link #continuedAnchor});
+     * FROZEN_READD — resume qoidasi ({@link #resumeEarliestAnchor}; muzlatish undan keyingi davrni qaytargan, balans
+     * esa muzlatilgan SG da qolgan — resume'da o'sha SG bilan birga davom etardi).
+     */
+    private LocalDate mergeAnchor(Source source, StudentGroup from, LocalDate day) {
+        if (source == Source.FROZEN_READD) {
+            LocalDate earliest = resumeEarliestAnchor(from);
+            return earliest.equals(LocalDate.MIN) ? day : earliest;
+        }
+        return continuedAnchor(from, day);
+    }
+
     public MergePlan planMerge(StudentGroup from, StudentGroup to) {
+        Source source = mergeSource(from);
         LocalDate day = transferDate(from);
-        LocalDate anchor = continuedAnchor(from, day);
+        LocalDate anchor = mergeAnchor(source, from, day);
         List<MergeRefund> refunds = new ArrayList<>();
         LocalDate later = null;
         for (BillingPeriod p : periodRepository.findByStudentGroupIdOrderByPeriodStartAsc(to.getId())) {
@@ -533,10 +564,13 @@ public class EnrollmentLifecycleService {
         }
         BigDecimal refundTotal = refunds.stream().map(MergeRefund::refund).reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal moved = Money.nz(statusService.snapshot(from, statusService.today()).balance());
-        MergeMode mode = later == null ? MergeMode.REANCHOR : MergeMode.REFUND_ONLY;
-        boolean reanchor = mode == MergeMode.REANCHOR && !isPerLesson(to)
+        // REFUND_ONLY — ustma-ust davr bor VA langardan keyin boshlangan davr ham bor (langarni surib bo'lmaydi).
+        // Ustma-ust davr yo'q bo'lsa langar o'zgarmaydi, faqat balans ko'chadi (keyingi davrlar o'z joyida).
+        MergeMode mode = later != null && !refunds.isEmpty() ? MergeMode.REFUND_ONLY : MergeMode.REANCHOR;
+        boolean reanchor = later == null && !isPerLesson(to)
             && (to.getPaymentStartDate() == null || to.getPaymentStartDate().isBefore(anchor));
-        return new MergePlan(day, anchor, mode, reanchor, refunds, refundTotal, moved, refundTotal.add(moved), later);
+        return new MergePlan(source, day, anchor, mode, reanchor, refunds, refundTotal, moved, refundTotal.add(moved),
+            later);
     }
 
     /**
@@ -551,7 +585,8 @@ public class EnrollmentLifecycleService {
         if (Boolean.TRUE.equals(from.getIsActive())) {
             return "OLD_ACTIVE";
         }
-        if (isFrozen(from)) {
+        // FROZEN_READD: eski SG muzlatilgan bo'lishi kutiladi (resume qoidasi); boshqa muzlatish (AUTO_ARCHIVE) — qo'lda
+        if (isFrozen(from) && mergeSource(from) != Source.FROZEN_READD) {
             return "OLD_FROZEN";
         }
         if (Boolean.TRUE.equals(from.getIsTrial()) || Boolean.TRUE.equals(to.getIsTrial())) {
@@ -621,8 +656,12 @@ public class EnrollmentLifecycleService {
                     .relatedTxId(p.getChargeTxId())
                     .billingPeriodId(p.getId())
                     .referenceId(from.getId())
-                    .note("Ko'chirish ta'miri: " + p.getPeriodStart() + "–" + p.getPeriodEnd()
-                        + " eski guruhda (" + groupName(from) + ") qoplangan, hisob " + plan.continuedAnchor() + " dan")
+                    .note((plan.source() == Source.FROZEN_READD
+                            ? "Muzlatishdan qaytish ta'miri: " + p.getPeriodStart() + "–" + p.getPeriodEnd()
+                                + " muzlatilgan yozilma (" + groupName(from) + ") bilan ustma-ust"
+                            : "Ko'chirish ta'miri: " + p.getPeriodStart() + "–" + p.getPeriodEnd()
+                                + " eski guruhda (" + groupName(from) + ") qoplangan")
+                        + ", hisob " + plan.continuedAnchor() + " dan")
                     .build());
                 p.setRefundedAmount(Money.nz(p.getRefundedAmount()).add(r.refund()));
             }
@@ -643,15 +682,16 @@ public class EnrollmentLifecycleService {
             .studentId(studentId)
             .oldStudentGroupId(fromSgId)
             .newStudentGroupId(toSgId)
-            .source("REPAIR_MANUAL_TRANSFER")
+            // TRANSFERRED — avvalgi qiymat (mavjud qatorlar bilan bir xil); FROZEN_READD — yangi manba
+            .source(plan.source() == Source.FROZEN_READD ? Source.FROZEN_READD.name() : "REPAIR_MANUAL_TRANSFER")
             .mode(plan.mode().name())
             .continuedAnchor(plan.continuedAnchor())
             .refundedAmount(plan.refundTotal())
             .movedAmount(moved)
             .createdAt(LocalDateTime.now(billingClock))
             .build());
-        log.info("Qo'lda ko'chirish tenglandi: sg {} → {} ({}), qaytarim {}, ko'chdi {}, langar {}",
-            fromSgId, toSgId, plan.mode(), plan.refundTotal(), moved, plan.continuedAnchor());
+        log.info("Qo'lda ko'chirish tenglandi [{}]: sg {} → {} ({}), qaytarim {}, ko'chdi {}, langar {}",
+            plan.source(), fromSgId, toSgId, plan.mode(), plan.refundTotal(), moved, plan.continuedAnchor());
         return new MergeOutcome(plan, null);
     }
 
@@ -682,8 +722,8 @@ public class EnrollmentLifecycleService {
             }
         }
         BigDecimal moved = Money.nz(statusService.snapshot(from, today).balance());
-        return new MergePlan(day, anchor, MergeMode.REANCHOR, anchor.isAfter(newAnchor), List.of(), overlap, moved,
-            overlap.add(moved), null);
+        return new MergePlan(Source.TRANSFERRED, day, anchor, MergeMode.REANCHOR, anchor.isAfter(newAnchor), List.of(),
+            overlap, moved, overlap.add(moved), null);
     }
 
     /**

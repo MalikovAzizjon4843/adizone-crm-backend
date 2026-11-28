@@ -10,6 +10,22 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-11-28, 2-qism): muzlatilgan → qayta qo'shilgan (FROZEN_READD), USE_RESUME
+
+Muammo: o'quvchi muzlatilgan (balans muzlatilgan yozilmada qoladi), keyin "Muzlatishdan chiqarish" (`POST /api/students/{id}/unfreeze`
+— o'sha yozilma balans bilan qayta ochiladi) o'rniga guruhga qayta qo'shilgan → muzlatilgan yozilmadagi ortiqcha to'lov yangi
+yozilmaga o'tmagan, yangi yozilma "qarzdor". Resume qoidasi (`EnrollmentLifecycleService.resumeEarliestAnchor`, unfreeze bilan
+umumiy): eng erta langar = max(yozilgan davrlar bo'yicha `earliestAnchor`, muzlatilgan kun).
+
+| Endpoint | Rol | Tafsilot |
+|---|---|---|
+| `GET /api/admin/repair/manual-transfers?from=&to=` | SA | Yangi manba: har qatorda **`source`** = `TRANSFERRED` \| `FROZEN_READD`. FROZEN_READD juftligi: eski yozilma `exit_reason_code = FROZEN` (hozir ham yopiq), yangi — o'sha o'quvchi, istalgan guruh, id kattaroq, `join_date` muzlatilgan kundan 0..180 kun keyin; `from/to` filtri — **yangi yozilma qo'shilgan sana** (TRANSFERRED da — eski chiqish sanasi). `continuedAnchor` — FROZEN_READD da resume qoidasidagi eng erta langar. Yangi `reasonCode`lar: `RESUME_FLOW` (TRANSFER_OK: balans allaqachon TRANSFER_OUT/IN bilan o'tkazilgan, ustma-ust davr yo'q), `NO_LOSS_DEBT` (NO_LOSS: muzlatilgan yozilmada qarz — avtomatik ko'chirilmaydi). `mode = REFUND_ONLY` endi faqat ustma-ust davr **va** langardan keyingi davr bo'lganda (ustma-ust davr yo'q — REANCHOR, faqat balans ko'chadi). SQL ko'rinishi `docs/ops/exit-readd-detect.sql` (`source` ustuni) — qoidalar bir xil |
+| `POST /api/admin/repair/merge-into-transfer?dryRun=` | SA | FROZEN_READD juftliklarini ham qabul qiladi (`pairs` yoki `classification: "AFFECTED"`); manba eski yozilmadan aniqlanadi. Resume qoidasi bilan: eski balans `TRANSFER_OUT/IN` bilan ko'chadi; yangi yozilmada resume langaridan oldin boshlangan davr bo'lsa — `PERIOD_REFUND` va langar. Javobda `rows[].source`, yangi `sources` (qo'llanganlar manbalari); audit `REPAIR_MANUAL_TRANSFER` summary/changes da manba; `enrollment_transfer_links.source = FROZEN_READD` (TRANSFERRED — avvalgidek `REPAIR_MANUAL_TRANSFER`). Muzlatilgan yozilma muzlatilganicha qoladi (balans 0). Kassa/to'lovlarga tegmaydi |
+| `GET /api/students/{id}/add-to-group-check?groupId=` | SA, A | `warnings[]` endi ikki xil element: yangi **`{code: "USE_RESUME", frozenEnrollmentId, groupId, groupName, balance, frozenFrom, earliestAnchor, sameGroup, message}`** — o'quvchida balansi (ledger) ≠ 0 muzlatilgan yozilma bor (shu guruhda ham); keyin avvalgi `USE_TRANSFER`. Bloklamaydi |
+| `POST /api/groups/students` | SA, A | `meta.warnings[]` da `USE_RESUME` ham (yuqoridagi shakl, `USE_TRANSFER` dan oldin). Bloklamaydi |
+
+Migratsiya yo'q (V93 jadvali yetarli).
+
 ## Yangilanishlar (2026-11-28): qo'lda ko'chirishlarni aniqlash va ta'mirlash, USE_TRANSFER ogohlantirishi, ommaviy ko'chirish (V93)
 
 Muammo: admin o'quvchini "Guruhga ko'chirish" o'rniga qo'lda o'tkazgan (yangi guruhga qo'shib, eskisidan `TRANSFERRED` bilan
