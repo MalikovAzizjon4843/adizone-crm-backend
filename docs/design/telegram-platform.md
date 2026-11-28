@@ -12,11 +12,11 @@
 > ### ⚠️ Darhol: bot tokeni repozitoriyda
 > `src/main/resources/application.yml:130-132` da `telegram.bot-token` qiymati **ochiq matnda** va `enabled: true`. Bu `d7603fb` commiti (2026-04-06) bilan kiritilgan va `origin/main`, `origin/billing-v2` ga push qilingan.
 >
-> > 2. `application.yml` → `bot-token: ${TELEGRAM_BOT_TOKEN:}`, `enabled: ${TELEGRAM_ENABLED:false}`.
+> `docs/ops/env.md` esa token `TELEGRAM_BOT_TOKEN` env'dan olinishini aytadi — kod va hujjat mos emas. Token ochiq deb hisoblanadi.
 >
 > **Kod ishidan oldin bajariladigan qadamlar:**
 > 1. `@BotFather` → `/revoke` — yangi token olinadi.
-> 2. `application.yml` → `bot-token: ${TELEGRAMgit status --shortcd E:\Projects\adizone\adizone-crm-backend
+> 2. `application.yml` → `bot-token: ${TELEGRAM_BOT_TOKEN:}`, `enabled: ${TELEGRAM_ENABLED:false}`.
 git status
 git add -A
 git commit -m "fix(billing): FROZEN_READD detection and repair, USE_RESUME warning"_BOT_TOKEN:}`, `enabled: ${TELEGRAM_ENABLED:false}`.
