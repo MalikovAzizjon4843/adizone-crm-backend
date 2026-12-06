@@ -8,7 +8,6 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.core.annotation.Order;
-import org.springframework.http.HttpMethod;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -16,6 +15,9 @@ import org.springframework.security.config.annotation.web.configurers.AbstractHt
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.security.web.authentication.UsernamePasswordAuthenticationFilter;
+import org.springframework.security.web.util.matcher.AndRequestMatcher;
+import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
+import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -26,8 +28,10 @@ import java.time.LocalDateTime;
  * tokenini ({@code X-Device-Token}) biladi: admin JWT bu yerda 401, qurilma tokeni admin zanjirida 401.
  *
  * <ul>
- *   <li>{@code GET /api/calls/app/version} — ochiq (yangilanishni kirishdan oldin ham tekshirish);</li>
- *   <li>qolgani — {@link CallDeviceFilter#ROLE}.</li>
+ *   <li>{@code /api/calls/app/**} — {@link CallDeviceFilter#ROLE}, {@link #VERSION_PATH} bundan MUSTASNO;</li>
+ *   <li>ochiq (alohida zanjir, {@link #callsPublicSecurityFilterChain}): {@link #VERSION_PATH} — ilova uni ataylab
+ *       tokensiz so'raydi (kirilmagan qurilma, majburiy yangilash oynasi), token kelsa faqat qo'shimcha maydonlar
+ *       uchun o'qiladi, yaroqsiz bo'lsa ham 401 EMAS; {@link CallReleaseService#DOWNLOAD_PATH} — APK.</li>
  * </ul>
  * Qurilmani ro'yxatdan o'tkazish ({@code POST /api/calls/devices/register}) — admin zanjirida, oddiy JWT bilan.
  */
@@ -35,6 +39,7 @@ import java.time.LocalDateTime;
 public class CallsSecurityConfig {
 
     public static final String PATH = "/api/calls/app/**";
+    public static final String VERSION_PATH = "/api/calls/app/version";
 
     @Bean
     @Order(2)
@@ -45,12 +50,13 @@ public class CallsSecurityConfig {
                                                            Messages messages) throws Exception {
         ErrorWriter errors = new ErrorWriter(objectMapper, messages);
         http
-            .securityMatcher(PATH)
+            // /version — ochiq zanjirda (ikki zanjir bir-biriga tegmaydi, @Order tartibiga bog'liq emas)
+            .securityMatcher(new AndRequestMatcher(new AntPathRequestMatcher(PATH),
+                new NegatedRequestMatcher(new AntPathRequestMatcher(VERSION_PATH))))
             .csrf(AbstractHttpConfigurer::disable)
             // Mobil ilova — brauzer emas, CORS kerak emas
             .cors(AbstractHttpConfigurer::disable)
             .authorizeHttpRequests(auth -> auth
-                .requestMatchers(HttpMethod.GET, "/api/calls/app/version").permitAll()
                 .anyRequest().hasAuthority(CallDeviceFilter.ROLE))
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .exceptionHandling(ex -> ex
@@ -64,6 +70,24 @@ public class CallsSecurityConfig {
                         "calls.forbidden")))
             .addFilterBefore(new CallDeviceFilter(deviceService, properties, errors),
                 UsernamePasswordAuthenticationFilter.class);
+        return http.build();
+    }
+
+    /**
+     * Ochiq yo'llar (docs/design/calls.md §4.9, §7.5) — faqat shu ikkitasi: {@link #VERSION_PATH} va
+     * {@link CallReleaseService#DOWNLOAD_PATH}. {@code /api/calls/app/**} ning qolgani qurilma zanjirida,
+     * {@code /api/calls/**} ning qolgani admin zanjirida (JWT). Admin zanjiridan oldin turishi shart.
+     */
+    @Bean
+    @Order(value = 2)
+    public SecurityFilterChain callsPublicSecurityFilterChain(HttpSecurity http) throws Exception {
+        http
+            .securityMatcher(VERSION_PATH, CallReleaseService.DOWNLOAD_PATH)
+            .csrf(AbstractHttpConfigurer::disable)
+            .cors(AbstractHttpConfigurer::disable)
+            .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
+            .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+            .requestCache(AbstractHttpConfigurer::disable);
         return http.build();
     }
 

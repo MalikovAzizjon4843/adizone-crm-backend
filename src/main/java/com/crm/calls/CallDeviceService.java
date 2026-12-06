@@ -52,6 +52,7 @@ public class CallDeviceService {
     private final CallRequestRepository requestRepository;
     private final UserRepository userRepository;
     private final CallsProperties properties;
+    private final CallReleaseService releaseService;
     private final Clock billingClock;
 
     public record AuthResult(boolean ok, CallDevice device, User user, String reasonCode) {
@@ -243,7 +244,7 @@ public class CallDeviceService {
         String version = device.getAppVersion();
         CallsProperties.App app = properties.getApp();
         return new CallDtos.HeartbeatResponse(now, pending,
-            version != null && AppVersions.compare(version, app.getLatestVersion()) < 0,
+            CallReleaseService.isOutdated(version, releaseService.latestVersionName()),
             version != null && AppVersions.compare(version, app.getMinSupportedVersion()) < 0,
             settings());
     }
@@ -264,7 +265,8 @@ public class CallDeviceService {
         Map<Long, User> users = userRepository.findAllById(devices.stream().map(CallDevice::getUserId)
                 .collect(Collectors.toSet())).stream()
             .collect(Collectors.toMap(User::getId, Function.identity()));
-        return devices.stream().map(d -> toItem(d, users.get(d.getUserId()))).toList();
+        String latest = releaseService.latestVersionName();
+        return devices.stream().map(d -> toItem(d, users.get(d.getUserId()), latest)).toList();
     }
 
     @Transactional
@@ -275,7 +277,8 @@ public class CallDeviceService {
             revoke(device, LocalDateTime.now(billingClock), actor != null ? actor.getId() : null);
             log.info("Qo'ng'iroqlar: qurilma #{} revoke qilindi (user #{})", id, actor != null ? actor.getId() : null);
         }
-        return toItem(device, userRepository.findById(device.getUserId()).orElse(null));
+        return toItem(device, userRepository.findById(device.getUserId()).orElse(null),
+            releaseService.latestVersionName());
     }
 
     // ── Yordamchilar ─────────────────────────────────────────────────────
@@ -284,7 +287,7 @@ public class CallDeviceService {
         CallsProperties.App app = properties.getApp();
         return new CallDtos.AppSettings(properties.isAutoLead(), properties.getSyncMaxBatch(),
             properties.getSyncMaxAgeDays(), properties.getRecordingMaxBytes(), properties.getRecordingRetentionDays(),
-            properties.getRequestPollSeconds(), properties.getFcm().isEnabled(), app.getLatestVersion(),
+            properties.getRequestPollSeconds(), properties.getFcm().isEnabled(), releaseService.latestVersionName(),
             app.getMinSupportedVersion(), properties.getCrmWebUrl());
     }
 
@@ -294,12 +297,14 @@ public class CallDeviceService {
         deviceRepository.save(device);
     }
 
-    private static CallDtos.DeviceItem toItem(CallDevice d, User user) {
+    /** {@code latestVersion} — {@link CallReleaseService#latestVersionName()} ("eskirgan" flag'i uchun). */
+    private static CallDtos.DeviceItem toItem(CallDevice d, User user, String latestVersion) {
         return new CallDtos.DeviceItem(d.getId(), user != null ? CallDtos.UserRef.of(user) : null, d.getDeviceUid(),
             d.getModel(), d.getAndroidVersion(), d.getAppVersion(), d.isActive(), d.getCreatedAt(), d.getLastSeenAt(),
             d.getLastSyncAt(), d.getRevokedAt(),
             new CallDtos.Permissions(d.getPermCallLog(), d.getPermRecordings(), d.getPermBatteryOpt()),
-            d.getFcmToken() != null, d.effectiveSyncMode().name(), d.getSyncFrom(), d.getLastHeartbeatAt());
+            d.getFcmToken() != null, d.effectiveSyncMode().name(), d.getSyncFrom(), d.getLastHeartbeatAt(),
+            CallReleaseService.isOutdated(d.getAppVersion(), latestVersion));
     }
 
     static String newToken() {

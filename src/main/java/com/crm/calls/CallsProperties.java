@@ -47,6 +47,15 @@ public class CallsProperties {
     /** Kiruvchi qo'ng'iroq kartasi keshi (soniya). */
     private int lookupCacheSeconds = 30;
 
+    /**
+     * Ilova relizlari (APK) katalogi (V94, §7.5). Ochiq {@code GET /api/files/**} ga KIRMAYDI (u faqat ildizdagi
+     * fayllarni beradi) — APK faqat {@code GET /api/calls/download/latest.apk} orqali.
+     */
+    private String apkDir = "/opt/crm/uploads/apk";
+
+    /** Bitta APK chegarasi (bayt). {@code spring.servlet.multipart.max-file-size} undan kichik bo'lmasin; nginx 55m. */
+    private long apkMaxBytes = 50L * 1024 * 1024;
+
     /** Imzolangan yozuv havolasi ({@code /recording/link}) shuncha soniya amal qiladi. */
     private int recordingLinkTtlSeconds = 600;
 
@@ -57,11 +66,11 @@ public class CallsProperties {
     @Getter
     @Setter
     public static class App {
-        /** Eng yangi APK versiyasi (masalan {@code 1.0.3}). */
+        /** Eng yangi APK versiyasi (masalan {@code 1.0.3}). Faol reliz (V94) bo'lsa — o'rniga reliz {@code versionName}. */
         private String latestVersion = "1.0.0";
         /** Bundan past versiya — 426 {@code calls.app.upgradeRequired}. */
         private String minSupportedVersion = "1.0.0";
-        /** APK yuklab olish havolasi. */
+        /** APK yuklab olish havolasi. Faol reliz (V94) bo'lsa — o'rniga {@code {app.base-url}/api/calls/download/latest.apk}. */
         private String apkUrl = "";
     }
 

@@ -33,6 +33,8 @@ app:
   calls:
     # Qo'ng'iroq yozuvlari (CallRecordingTest) — test artefaktlari target/ ichida
     recording-dir: target/test-uploads/calls
+    # Ilova relizlari (CallReleaseTest)
+    apk-dir: target/test-uploads/apk
     # Testlar natijani darhol ko'radi
     lookup-cache-seconds: 1
 

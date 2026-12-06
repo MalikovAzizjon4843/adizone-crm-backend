@@ -85,12 +85,14 @@ public final class CallDtos {
     /**
      * SA qurilmalar ro'yxati. {@code permissions} — oxirgi heartbeat'dagi holat ({@code lastHeartbeatAt}; null —
      * heartbeat hali kelmagan), {@code syncMode} / {@code syncFrom} — qurilma sinxron sozlamasi (§3.3).
+     * {@code outdated} — {@code appVersion} eng so'nggi faol relizdan (V94; yo'q bo'lsa
+     * {@code app.calls.app.latest-version}) past; {@code appVersion} noma'lum bo'lsa {@code false}.
      */
     public record DeviceItem(Long id, UserRef user, String deviceUid, String model, String androidVersion,
                              String appVersion, boolean active, LocalDateTime createdAt, LocalDateTime lastSeenAt,
                              LocalDateTime lastSyncAt, LocalDateTime revokedAt, Permissions permissions,
                              boolean pushRegistered, String syncMode, LocalDateTime syncFrom,
-                             LocalDateTime lastHeartbeatAt) {
+                             LocalDateTime lastHeartbeatAt, boolean outdated) {
     }
 
     /**
@@ -102,7 +104,44 @@ public final class CallDtos {
                                LocalDateTime lastCallAt) {
     }
 
-    public record VersionResponse(String latest, String minSupported, String apkUrl) {
+    /**
+     * {@code GET app/version} — OCHIQ (tokensiz ham; token faqat {@link #device} uchun). {@code latest},
+     * {@code minSupported}, {@code apkUrl} — eski maydonlar: {@code latest} — eng so'nggi faol relizning
+     * {@code versionName} (reliz yo'q — {@code app.calls.app.*}); {@code minSupported} — {@code X-App-Version} bo'yicha
+     * 426 chegarasi ({@code app.calls.app.min-supported-version}); {@code apkUrl} — {@code downloadUrl} (reliz yo'q —
+     * {@code app.calls.app.apk-url}). Reliz maydonlari (V94; reliz yo'q — {@code null}): {@code downloadUrl} — to'liq
+     * URL ({@code app.base-url} + {@code /api/calls/download/latest.apk}), {@code versionCode}, {@code versionName},
+     * {@code minSupportedVersionCode} (ilova o'z versionCode'i bundan past bo'lsa majburiy yangilanadi),
+     * {@code sha256} (yuklab olingan faylni tekshirish), {@code sizeBytes}, {@code notes}, {@code releasedAt}.
+     * {@code device} — faqat yaroqli {@code X-Device-Token} kelganda (aks holda maydon yo'q).
+     */
+    public record VersionResponse(String latest, String minSupported, String apkUrl, String downloadUrl,
+                                  Integer versionCode, String versionName, Integer minSupportedVersionCode,
+                                  String sha256, Long sizeBytes, String notes, LocalDateTime releasedAt,
+                                  @JsonInclude(value = JsonInclude.Include.NON_NULL) VersionDevice device) {
+    }
+
+    /**
+     * {@code GET app/version} da yaroqli token bilan: {@code appVersion} — {@code X-App-Version} (yo'q bo'lsa qurilmaning
+     * oxirgi ma'lum versiyasi); {@code updateAvailable} — eng so'nggi versiyadan past; {@code upgradeRequired} —
+     * {@code app.calls.app.min-supported-version} dan past (boshqa yo'llarda 426 bo'ladi).
+     */
+    public record VersionDevice(Long deviceId, String appVersion, boolean updateAvailable, boolean upgradeRequired) {
+    }
+
+    // ── Ilova relizlari (SA, V94) ────────────────────────────────────────
+
+    /**
+     * {@code latest} — hozir ilovaga beriladigan reliz (faol, eng katta {@code versionCode}); {@code downloadUrl} —
+     * ochiq havola faqat {@code latest} uchun ({@code /api/calls/download/latest.apk}), boshqalarida {@code null}.
+     */
+    public record ReleaseItem(Long id, int versionCode, String versionName, String sha256, long sizeBytes,
+                              Integer minSupportedVersionCode, String notes, boolean active, boolean latest,
+                              UserRef uploadedBy, LocalDateTime createdAt, String downloadUrl) {
+    }
+
+    /** {@code PATCH /api/calls/releases/{id}}: berilmagan maydon o'zgarmaydi. */
+    public record ReleasePatchRequest(Boolean active, Integer minSupportedVersionCode) {
     }
 
     // ── Sinxron ──────────────────────────────────────────────────────────

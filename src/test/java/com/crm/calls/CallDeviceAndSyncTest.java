@@ -64,7 +64,7 @@ class CallDeviceAndSyncTest extends CallsItBase {
     @Test
     void appChain_rejectsMissingWrongAndAdminJwt() throws Exception {
         User sm = staff(UserRole.SALES_MANAGER);
-        register(sm);
+        String token = register(sm);
         mvc.perform(get("/api/calls/app/exclusions"))
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.code").value("calls.device.unauthorized"));
@@ -75,10 +75,13 @@ class CallDeviceAndSyncTest extends CallsItBase {
         String jwt = jwtUtils.generateToken(userDetailsService.loadUserByUsername(sm.getUsername()));
         mvc.perform(get("/api/calls/app/exclusions").header("Authorization", "Bearer " + jwt))
             .andExpect(status().isUnauthorized());
-        // Versiya — tokensiz ochiq
+        // Versiya — ochiq: tokensiz ham, qurilma tokeni bilan ham 200
         mvc.perform(get("/api/calls/app/version"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.minSupported").value("1.0.0"));
+        mvc.perform(device(get("/api/calls/app/version"), token))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.data.device.deviceId").exists());
     }
 
     @Test

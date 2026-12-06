@@ -129,6 +129,11 @@ app:
     request-poll-seconds: ${APP_CALLS_REQUEST_POLL_SECONDS:15}
     lookup-cache-seconds: 30
     recording-link-ttl-seconds: 600
+    # Ilova relizlari (APK, V94) — ochiq /api/files/** pastki katalogni bermaydi; faqat /api/calls/download/latest.apk.
+    # nginx: POST /api/calls/releases uchun client_max_body_size 55m (docs/design/calls.md §10)
+    apk-dir: ${APP_CALLS_APK_DIR:${app.upload.dir}/apk}
+    apk-max-bytes: ${APP_CALLS_APK_MAX_BYTES:52428800}
+    # Faol reliz (V94) bo'lsa — latest-version / apk-url o'rniga reliz ishlatiladi (min-supported-version — 426 chegarasi)
     app:
       latest-version: ${APP_CALLS_APP_LATEST_VERSION:1.0.0}
       min-supported-version: ${APP_CALLS_APP_MIN_VERSION:1.0.0}

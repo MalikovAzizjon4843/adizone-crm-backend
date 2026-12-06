@@ -10,6 +10,22 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-06, 2-qism): "Adizone Calls" APK relizlari — CRM orqali tarqatish va yangilash
+
+Migratsiya **V94** `call_app_releases` (idempotent, qo'lda: `psql -X -v ON_ERROR_STOP=1 -f V94__call_app_releases.sql`).
+Batafsil: [calls.md §7.5](../design/calls.md). Ops: nginx'da `location = /api/calls/releases { client_max_body_size 55m; … }`;
+`/opt/crm/uploads/apk/` (`app.calls.apk-dir`, env `APP_CALLS_APK_DIR`) — `crm` foydalanuvchisi yoza olsin.
+
+| Endpoint | Rol | Tafsilot |
+|---|---|---|
+| `POST /api/calls/releases` | SA | **Yangi.** multipart: `apk` (≤ 50 MB, ZIP imzosi), `versionCode` (≥ 1, mavjudlarining eng kattasidan katta — aks holda 409 `calls.release.versionCodeNotGreater`), `versionName` (`1.0.3`), `notes?` (≤ 2000), `minSupportedVersionCode?` (1..versionCode). SHA-256 va hajmni server hisoblaydi. → 201 `{id, versionCode, versionName, sha256, sizeBytes, minSupportedVersionCode, notes, active, latest, uploadedBy, createdAt, downloadUrl}`; yangi reliz darhol faol |
+| `GET /api/calls/releases` | SA | **Yangi.** Relizlar `versionCode` kamayish tartibida; `latest` — hozir beriladigani (faol, eng katta versionCode), `downloadUrl` faqat unda |
+| `PATCH /api/calls/releases/{id}` | SA | **Yangi.** `{active?, minSupportedVersionCode?}` — faollashtirish / nofaol qilish (ortga qaytarish), majburiy yangilanish chegarasi |
+| `GET /api/calls/app/version` | **ochiq** (token ixtiyoriy) | Avvalgidek ochiq: tokensiz, noto'g'ri yoki bekor qilingan token bilan ham **200** (401 emas), 426 tekshiruvi yo'q. Javob `{success, data}`; qo'shildi: `downloadUrl` (to'liq URL — `app.base-url`, standart `https://api.adizone.uz`, + `/api/calls/download/latest.apk`), `versionCode`, `versionName`, `minSupportedVersionCode`, `sha256`, `sizeBytes`, `notes`, `releasedAt` (reliz yo'q — `null`); `latest`/`apkUrl` — faol relizdan (yo'q — env). Yaroqli `X-Device-Token` kelsa — qo'shimcha `device: {deviceId, appVersion, updateAvailable, upgradeRequired}` (aks holda maydon yo'q) |
+| `GET /api/calls/download/latest.apk` | **ochiq** | **Yangi.** Eng so'nggi faol reliz APK: `application/vnd.android.package-archive`, `Content-Disposition: attachment; filename="adizone-calls-{versionName}.apk"`, `ETag` = sha256. Reliz yo'q — 404 `calls.release.none`. `CallsSecurityConfig` ochiq zanjirida faqat shu yo'l va `GET /api/calls/app/version`; `/api/calls/app/**` ning qolgani tokensiz 401 |
+| `GET /api/calls/devices` | SA | Elementga **`outdated`** qo'shildi — `appVersion` eng so'nggi faol relizdan past (reliz yo'q — `app.calls.app.latest-version`) |
+| `POST /api/calls/app/heartbeat` | qurilma | `updateAvailable`, `settings.latestVersion` — endi faol relizga nisbatan (yo'q — env) |
+
 ## Yangilanishlar (2026-12-06): qo'ng'iroqlar sinxroni diagnostikasi, formatlangan telefonlar moslashuvi
 
 Migratsiya yo'q. Ilova (`ignoreUnknownKeys = true`) yangi maydonlarni e'tiborsiz qoldiradi — ilovani yangilash shart emas.
@@ -121,7 +137,7 @@ majburan o'zi); qarz summasi — faqat SA/A. Qurilmalar ro'yxati / revoke — fa
 | `GET /api/calls/app/requests/pending`, `POST /api/calls/app/requests/{id}/ack {status}` | qurilma | CRM so'rovlari; `DELIVERED \| DIALED \| CANCELLED`, takror — 200, yopilgan/eskirgan — **409** |
 | `GET/PUT /api/calls/app/exclusions` | qurilma | Shaxsiy raqamlar (≤ 500), sinxron qilinmaydi |
 | `GET /api/calls/app/lead-stages` | qurilma | `GET /api/lead-stages` bilan bir xil — natija ekrani uchun |
-| `GET /api/calls/app/version` | ochiq | `{latest, minSupported, apkUrl}` (env) |
+| `GET /api/calls/app/version` | ochiq (token ixtiyoriy) | `{latest, minSupported, apkUrl, downloadUrl, versionCode, …, device?}` — 2026-12-06 (2-qism): reliz maydonlari qo'shilgan |
 | `POST /api/calls/app/heartbeat`, `POST /api/calls/app/logout` | qurilma | Ruxsatlar holati, FCM token; o'zini revoke |
 | `POST /api/calls/requests` `{phone?, leadId?, studentId?, userId?}` | SA, A, SH, SM | **201** PENDING (TTL 120 s); faol qurilma yo'q — **409** `calls.request.noDevice`; boshqa xodimga — faqat SA/A/SH. FCM — `app.calls.fcm.enabled` (standart o'chiq) |
 | `GET /api/calls/requests/{id}`, `POST /api/calls/requests/{id}/cancel` | SA, A, SH, SM | Holatni kuzatish / bekor qilish |

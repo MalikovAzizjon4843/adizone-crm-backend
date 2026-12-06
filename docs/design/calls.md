@@ -34,7 +34,7 @@ qo'ng'iroqdan keyingi natija → CRM'dan qo'ng'iroq so'rovi; CRM — lid / o'quv
 
 ---
 
-## 1. Ma'lumot modeli (V90, V91)
+## 1. Ma'lumot modeli (V90, V91, V94)
 
 | Jadval | Asosiy ustunlar | Qoidalar |
 |---|---|---|
@@ -43,6 +43,7 @@ qo'ng'iroqdan keyingi natija → CRM'dan qo'ng'iroq so'rovi; CRM — lid / o'quv
 | `call_recordings` | `call_id` (UNIQUE), `path`, `mime`, `size_bytes`, `duration_sec`, `sha256`, `uploaded_at`, `deleted_at` | Retention: `path = NULL`, `deleted_at` — metama'lumot qoladi |
 | `call_requests` | `user_id`, `device_id`, `phone`, `lead_id` / `student_id`, `status` (PENDING \| DELIVERED \| DIALED \| CANCELLED \| EXPIRED), `created_by`, `created_at`, `expires_at`, `delivered_at`, `dialed_at`, `closed_at` | Xodimda bitta ochiq so'rov |
 | `call_exclusions` | `user_id`, `phone_normalized`, `label` | UNIQUE (user, raqam) — bu raqamlar sinxron qilinmaydi |
+| `call_app_releases` (V94) | `version_code` (UNIQUE), `version_name`, `file_path`, `sha256`, `size_bytes`, `min_supported_version_code`, `notes` (≤ 2000), `is_active`, `uploaded_by`, `created_at` | Ilova APK relizlari (§7.5). Yangi `version_code` mavjudlarining eng kattasidan katta. "Eng so'nggi" — faol relizlardan eng katta `version_code` |
 
 Qo'shimcha indekslar: `students(phone)`, `students(parent_phone)`, `parents(phone)`, `users(phone)` (lookup < 200 ms).
 Lid manbasi yangi kod: **`PHONE_CALL`** — yorlig'i "Qo'ng'iroq (ilova)" / "Звонок (приложение)" / "Phone call (app)"
@@ -321,7 +322,8 @@ natija ko'pi bilan **20** ta. `q` da harf bo'lmasa — telefon qidiruvi: raqamla
 | `GET /exclusions` | `[{phone, label}]` |
 | `PUT /exclusions` `{items: [{phone, label?}]}` | Butun ro'yxatni almashtiradi, ≤ 500; raqam normallashtiriladi, takrorlar birlashadi. 400 `calls.exclusions.phoneInvalid` / `tooMany`. Retroaktiv emas |
 | `GET /lead-stages` | `[{id, code, nameUz, nameRu, nameEn, color, sortOrder, kind (OPEN \| CONVERTED \| REJECTED …), requiresAmount, requiresTask, isActive, …}]` — `GET /api/lead-stages` bilan bir xil. Natija ekranida faqat `isActive` lari; `requiresTask = true` bosqich tanlansa va lidda ochiq vazifa bo'lmasa `nextTask` so'rang. Kunda bir marta keshlang |
-| `GET /version` | **tokensiz**: `{latest, minSupported, apkUrl}` (env). Ilova ishga tushganda va kuniga bir marta |
+| `GET /version` | **Ochiq** (token ixtiyoriy). Ilova uni ataylab tokensiz so'raydi: kirilmagan qurilma va majburiy yangilash oynasi. Tokensiz, noto'g'ri yoki bekor qilingan token bilan ham 401 EMAS — oddiy javob; 426 tekshiruvi qo'llanmaydi. → `{success, data: {latest, minSupported, apkUrl, downloadUrl, versionCode, versionName, minSupportedVersionCode, sha256, sizeBytes, notes, releasedAt, device?}}`: eng so'nggi faol reliz (§7.5). `downloadUrl` — to'liq URL: `app.base-url` (standart `https://api.adizone.uz`) + `/api/calls/download/latest.apk`; `apkUrl` ham shu. Reliz yo'q — `latest/minSupported/apkUrl` env'dan, qolgani `null`. `minSupported` — `X-App-Version` bo'yicha 426 chegarasi (env). `device` — faqat yaroqli `X-Device-Token` bilan: `{deviceId, appVersion (X-App-Version, yo'q bo'lsa oxirgi ma'lum), updateAvailable, upgradeRequired}`; aks holda maydon yo'q. Ilova: `BuildConfig.VERSION_CODE < versionCode` — yangilanish bor; `< minSupportedVersionCode` — majburiy; yuklab olingan fayl `sha256` bilan tekshiriladi. Ilova ishga tushganda va kuniga bir marta |
+| `POST /heartbeat` → `updateAvailable`, `settings.latestVersion` | Eng so'nggi faol reliz `versionName` iga nisbatan (reliz yo'q — env) |
 | `POST /heartbeat` `{appVersion, androidVersion, fcmToken, permissions: {callLog, recordingsFolder, batteryOptimizationIgnored}}` | Har 6 soatda va ilova ochilganda. → `{serverTime, pendingRequests, updateAvailable, upgradeRequired, settings}`. SA qurilmalar ro'yxatida ruxsatlar holati ko'rinadi |
 | `POST /logout` | Qurilma o'zini revoke qiladi; token darhol yaroqsiz |
 
@@ -410,17 +412,30 @@ javob berilgan kiruvchi bo'lmagan.
 | `GET /api/calls/devices` | `[{id, user, deviceUid, model, androidVersion, appVersion, active, createdAt, lastSeenAt, lastSyncAt, revokedAt, permissions: {callLog, recordingsFolder, batteryOptimizationIgnored}, pushRegistered, syncMode, syncFrom, lastHeartbeatAt}]` — faollari oldin. `permissions` — oxirgi heartbeat'dagi holat, `lastHeartbeatAt` — o'sha vaqt (V92; null — heartbeat hali kelmagan). `syncMode` / `syncFrom` — §3.3 |
 | `DELETE /api/calls/devices/{id}` | Revoke (qator o'chmaydi, qo'ng'iroqlar qoladi). Ilova keyingi so'rovda 401 `calls.device.revoked` |
 
+`GET /api/calls/devices` elementida **`outdated`** — `appVersion` eng so'nggi faol relizning `versionName` idan past
+(raqam bo'laklari bo'yicha: `1.0.10 > 1.0.3`; reliz yo'q — `app.calls.app.latest-version`; `appVersion` noma'lum — `false`).
+
+### 7.5 Ilova relizlari (APK) — tarqatish va yangilash (V94)
+
+| Endpoint | Kim | Tafsilot |
+|---|---|---|
+| `POST /api/calls/releases` (multipart: `apk`, `versionCode`, `versionName`, `notes?`, `minSupportedVersionCode?`) | SA | → 201 `ReleaseItem`. Fayl `app.calls.apk-dir` (`/opt/crm/uploads/apk/`) ga `.part` orqali yoziladi, SHA-256 va hajmni server hisoblaydi; ZIP imzosi (`PK\3\4`) yo'q — 400 `calls.release.notApk`. ≤ 50 MB (`calls.release.tooLarge`). `versionCode` ≥ 1 va mavjud relizlarning (nofaollari ham) eng kattasidan **katta** — aks holda 409 `calls.release.versionCodeNotGreater`. `versionName` — `[0-9A-Za-z][0-9A-Za-z._-]{0,49}`. `minSupportedVersionCode` — 1..`versionCode`. Yangi reliz darhol faol |
+| `GET /api/calls/releases` | SA | `[{id, versionCode, versionName, sha256, sizeBytes, minSupportedVersionCode, notes, active, latest, uploadedBy, createdAt, downloadUrl}]` — `versionCode` kamayish tartibida. `latest` — hozir ilovaga beriladigani; `downloadUrl` faqat unda |
+| `PATCH /api/calls/releases/{id}` `{active?, minSupportedVersionCode?}` | SA | Berilmagan maydon o'zgarmaydi. Nofaol qilish — ortga qaytarish (oldingi faol reliz "eng so'nggi" bo'ladi). 404 `calls.release.notFound` |
+| `GET /api/calls/app/version` | **ochiq** (token ixtiyoriy) | §4.9 |
+| `GET /api/calls/download/latest.apk` | **ochiq** | Eng so'nggi faol reliz: `Content-Type: application/vnd.android.package-archive`, `Content-Disposition: attachment; filename="adizone-calls-{versionName}.apk"`, `ETag: "{sha256}"`, `Cache-Control: no-cache`. Reliz yo'q / fayl diskda yo'q — 404 `calls.release.none`. Range shart emas. `CallsSecurityConfig` ochiq zanjirida faqat shu yo'l va `GET /api/calls/app/version`; `/api/calls/app/**` ning qolgani tokensiz 401 |
+
 ---
 
 ## 8. Xato kodlari (jamlanma)
 
 | HTTP | `code` |
 |---|---|
-| 400 | `calls.device.uidInvalid`, `calls.phone.invalid`, `calls.settings.syncModeInvalid`, `calls.settings.syncFromFuture`, `calls.search.tooShort`, `calls.sync.tooMany`, `calls.recording.*` (`sha256Invalid`, `sha256Mismatch`, `empty`, `tooLarge`, `type`, `duration`, `tooOld`), `calls.result.*` (`codeInvalid`, `noteTooLong`, `notLead`, `stageInvalid`, `taskInvalid`), `calls.request.targetSingle`, `calls.request.ackInvalid`, `calls.exclusions.*`, `calls.filter.*`, `lead.task.required`, `task.dueAt.future` |
+| 400 | `calls.device.uidInvalid`, `calls.phone.invalid`, `calls.settings.syncModeInvalid`, `calls.settings.syncFromFuture`, `calls.search.tooShort`, `calls.sync.tooMany`, `calls.recording.*` (`sha256Invalid`, `sha256Mismatch`, `empty`, `tooLarge`, `type`, `duration`, `tooOld`), `calls.result.*` (`codeInvalid`, `noteTooLong`, `notLead`, `stageInvalid`, `taskInvalid`), `calls.request.targetSingle`, `calls.request.ackInvalid`, `calls.exclusions.*`, `calls.filter.*`, `calls.release.*` (`versionCode`, `versionName`, `minSupported`, `notesTooLong`, `empty`, `tooLarge`, `notApk`), `lead.task.required`, `task.dueAt.future` |
 | 401 | `calls.device.unauthorized`, `calls.device.revoked`, `calls.device.userInactive` |
 | 403 | `calls.role.notAllowed`, `calls.forbidden`, `calls.result.leadForbidden`, `calls.request.otherUserForbidden`, `calls.recording.linkInvalid` |
-| 404 | `calls.notFound`, `calls.recording.notFound`, `calls.request.notFound` |
-| 409 | `calls.delete.tooOld`, `calls.recording.exists`, `calls.recording.deleted`, `calls.request.noDevice`, `calls.request.invalidTransition`, `calls.request.expired` |
+| 404 | `calls.notFound`, `calls.recording.notFound`, `calls.request.notFound`, `calls.release.notFound`, `calls.release.none` |
+| 409 | `calls.release.versionCodeNotGreater`, `calls.delete.tooOld`, `calls.recording.exists`, `calls.recording.deleted`, `calls.request.noDevice`, `calls.request.invalidTransition`, `calls.request.expired` |
 | 410 | `calls.recording.deleted` (tinglashda) |
 | 426 | `calls.app.upgradeRequired` |
 
@@ -438,7 +453,8 @@ javob berilgan kiruvchi bo'lmagan.
 | `sync-max-batch` / `sync-max-age-days` | — / `APP_CALLS_SYNC_MAX_AGE_DAYS` | 200 / 30 |
 | `request-ttl-seconds` / `request-poll-seconds` | `APP_CALLS_REQUEST_TTL_SECONDS` / `APP_CALLS_REQUEST_POLL_SECONDS` | 120 / 15 |
 | `lookup-cache-seconds`, `recording-link-ttl-seconds` | — | 30, 600 |
-| `app.latest-version` / `app.min-supported-version` / `app.apk-url` | `APP_CALLS_APP_LATEST_VERSION` / `APP_CALLS_APP_MIN_VERSION` / `APP_CALLS_APP_APK_URL` | 1.0.0 / 1.0.0 / bo'sh |
+| `apk-dir` / `apk-max-bytes` | `APP_CALLS_APK_DIR` / `APP_CALLS_APK_MAX_BYTES` | `${app.upload.dir}/apk` = `/opt/crm/uploads/apk` / 52428800 (50 MB) |
+| `app.latest-version` / `app.min-supported-version` / `app.apk-url` | `APP_CALLS_APP_LATEST_VERSION` / `APP_CALLS_APP_MIN_VERSION` / `APP_CALLS_APP_APK_URL` | 1.0.0 / 1.0.0 / bo'sh. Faol reliz (V94) bo'lsa `latest-version` va `apk-url` o'rniga reliz; `min-supported-version` — `X-App-Version` 426 chegarasi sifatida qoladi |
 | `fcm.enabled` / `fcm.project-id` / `fcm.credentials-file` | `APP_CALLS_FCM_ENABLED` / `APP_CALLS_FCM_PROJECT_ID` / `APP_CALLS_FCM_CREDENTIALS_FILE` | false / — / — (service account JSON, `chmod 600`, repoda emas) |
 
 `spring.servlet.multipart.max-file-size` **50MB**, `max-request-size` **52MB** (classpath `application.yml`). Prod
@@ -461,6 +477,16 @@ servisda tekshiradi (4 MB).
    }
    ```
    Yozuv oqimi (`/api/calls/*/recording`, `/api/calls/recordings/stream`) uchun `proxy_buffering off` tavsiya (Range).
+   APK yuklash (V94, §7.5) uchun ham:
+   ```nginx
+   location = /api/calls/releases {
+       client_max_body_size 55m;
+       proxy_request_buffering off;
+       proxy_read_timeout 120s;
+       proxy_pass http://127.0.0.1:8080;  # mavjud proxy sozlamalari bilan bir xil
+   }
+   ```
+   V94: `psql -X -v ON_ERROR_STOP=1 -f V94__call_app_releases.sql` (idempotent); `/opt/crm/uploads/apk/` — `crm` yoza olsin.
 3. **Disk**: `/opt/crm/uploads/calls/yyyy/MM/` (`crm` foydalanuvchisi yozadi). Baho: o'rtacha 1 daqiqa ≈ 0.5–1 MB (AMR/m4a);
    10 xodim × kuniga 40 yozuv × 2 daq ≈ 0.4–0.8 GB/kun → 180 kunda **70–140 GB**. `df -h /opt/crm` monitoring; joy
    kam bo'lsa `APP_CALLS_RECORDING_RETENTION_DAYS` ni kamaytiring. Zaxira nusxaga (backup) yozuvlar kiritilmasin yoki alohida.

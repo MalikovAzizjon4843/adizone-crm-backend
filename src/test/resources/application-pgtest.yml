@@ -73,6 +73,7 @@ spring:
         - classpath:db/migration/V90__calls.sql
         - classpath:db/migration/V91__call_device_sync_settings.sql
         - classpath:db/migration/V92__call_device_heartbeat.sql
+        - classpath:db/migration/V94__call_app_releases.sql
         - classpath:pgtest-schema.sql
 
 app:

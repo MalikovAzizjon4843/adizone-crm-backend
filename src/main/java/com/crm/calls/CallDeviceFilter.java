@@ -23,7 +23,8 @@ import java.util.List;
  * ({@code calls.device.revoked} — ilova "qayta kiring" ekraniga o'tadi).
  *
  * <p>{@code X-App-Version} berilsa va {@code app.calls.app.min-supported-version} dan past bo'lsa — 426
- * {@code calls.app.upgradeRequired} ({@code GET /api/calls/app/version} bundan mustasno).
+ * {@code calls.app.upgradeRequired}. {@code GET /api/calls/app/version} bu zanjirda emas (ochiq,
+ * {@link CallsSecurityConfig#VERSION_PATH}) — eskirgan va kirilmagan ilova ham yangilanishni biladi.
  */
 @RequiredArgsConstructor
 public class CallDeviceFilter extends OncePerRequestFilter {
@@ -40,7 +41,7 @@ public class CallDeviceFilter extends OncePerRequestFilter {
     @Override
     protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
             throws ServletException, IOException {
-        if ("OPTIONS".equalsIgnoreCase(request.getMethod()) || isVersionEndpoint(request)) {
+        if ("OPTIONS".equalsIgnoreCase(request.getMethod())) {
             chain.doFilter(request, response);
             return;
         }
@@ -64,10 +65,5 @@ public class CallDeviceFilter extends OncePerRequestFilter {
             }
         }
         chain.doFilter(request, response);
-    }
-
-    private static boolean isVersionEndpoint(HttpServletRequest request) {
-        return "GET".equalsIgnoreCase(request.getMethod())
-            && (request.getContextPath() + "/api/calls/app/version").equals(request.getRequestURI());
     }
 }

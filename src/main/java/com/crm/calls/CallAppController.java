@@ -2,6 +2,7 @@ package com.crm.calls;
 
 import com.crm.dto.response.ApiResponse;
 import com.crm.dto.response.PageResponse;
+import com.crm.entity.CallDevice;
 import lombok.RequiredArgsConstructor;
 import org.springframework.core.io.Resource;
 import org.springframework.format.annotation.DateTimeFormat;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RequestPart;
@@ -26,7 +28,7 @@ import java.util.List;
 
 /**
  * "Adizone Qo'ng'iroqlar" Android ilovasi API si (docs/design/calls.md §4–§5). Autentifikatsiya — {@code X-Device-Token}
- * ({@link CallsSecurityConfig}); {@code /version} — ochiq.
+ * ({@link CallsSecurityConfig}), {@code /version} ham.
  */
 @RestController
 @RequestMapping(value = "/api/calls/app")
@@ -40,11 +42,11 @@ public class CallAppController {
     private final CallRequestService requestService;
     private final CallExclusionService exclusionService;
     private final CallDeviceService deviceService;
-    private final CallsProperties properties;
     private final com.crm.service.LeadStageService leadStageService;
     private final CallSearchService searchService;
     private final CallQueryService queryService;
     private final CallDeleteService deleteService;
+    private final CallReleaseService releaseService;
 
     @PostMapping(value = "/sync")
     public ApiResponse<CallDtos.SyncResponse> sync(@AuthenticationPrincipal CallDevicePrincipal principal,
@@ -156,11 +158,23 @@ public class CallAppController {
         return ApiResponse.success(leadStageService.getAll());
     }
 
+    /**
+     * Eng so'nggi faol reliz (V94; yo'q bo'lsa {@code app.calls.app.*}). OCHIQ ({@link CallsSecurityConfig#VERSION_PATH}):
+     * ilova uni ataylab tokensiz so'raydi (kirilmagan qurilma, majburiy yangilash oynasi). Token kelsa va yaroqli
+     * bo'lsa — qo'shimcha {@code device}; tokensiz, yaroqsiz yoki bekor qilingan bo'lsa — 401 emas, oddiy javob.
+     */
     @GetMapping(value = "/version")
-    public ApiResponse<CallDtos.VersionResponse> version() {
-        CallsProperties.App app = properties.getApp();
-        return ApiResponse.success(new CallDtos.VersionResponse(app.getLatestVersion(), app.getMinSupportedVersion(),
-            app.getApkUrl()));
+    public ApiResponse<CallDtos.VersionResponse> version(
+            @RequestHeader(name = CallDeviceFilter.HEADER, required = false) String token,
+            @RequestHeader(name = CallDeviceFilter.VERSION_HEADER, required = false) String appVersion) {
+        CallDevice device = null;
+        if (token != null && !token.isBlank()) {
+            CallDeviceService.AuthResult auth = deviceService.authenticate(token.trim());
+            if (auth.ok()) {
+                device = auth.device();
+            }
+        }
+        return ApiResponse.success(releaseService.versionInfo(device, appVersion));
     }
 
     @PostMapping(value = "/heartbeat")
