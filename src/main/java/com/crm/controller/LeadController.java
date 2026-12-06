@@ -22,13 +22,13 @@ import com.crm.dto.response.LeadStatsResponse;
 import com.crm.dto.response.LeadNoteResponse;
 import com.crm.dto.response.LeadStatusHistoryResponse;
 import com.crm.dto.response.LeadWithoutTaskStatsResponse;
-import com.crm.dto.response.LeadTimelineResponse;
 import com.crm.dto.response.PageResponse;
 import com.crm.dto.response.TaskResponse;
 import com.crm.service.LeadAccessService;
 import com.crm.service.LeadBulkAssignService;
 import com.crm.service.LeadHardDeleteService;
 import com.crm.service.LeadService;
+import com.crm.service.LeadFeedService;
 import com.crm.service.LeadTimelineService;
 import com.crm.service.TaskService;
 import jakarta.validation.Valid;
@@ -51,9 +51,9 @@ import java.util.List;
  * ichida {@code LeadAccessService} orqali majburlanadi, endpointlarda
  * qo'shimcha shart yozilmaydi.
  *
- * <p>Agregat endpointlar ({@code /stats}, {@code /operators}, {@code /export})
- * metod darajasida toraytirilgan: ular butun bazani ko'rsatadi, shuning uchun
- * operatorga berilmaydi.
+ * <p>Ko'rinmaydigan (begona) lid — 404 ({@code LeadAccessService.assertCanAccessLead}). Agregat endpointlar
+ * ({@code /stats}, {@code /operators}) metod darajasida toraytirilgan: ular butun bazani ko'rsatadi, shuning
+ * uchun operatorga berilmaydi. {@code /export} — doira bilan (operator faqat o'zinikini oladi).
  */
 @RestController
 @RequestMapping("/api/leads")
@@ -64,6 +64,7 @@ public class LeadController {
     private final LeadService leadService;
     private final LeadBulkAssignService leadBulkAssignService;
     private final LeadTimelineService leadTimelineService;
+    private final LeadFeedService leadFeedService;
     private final TaskService taskService;
     private final LeadHardDeleteService leadHardDeleteService;
     private final LeadAccessService leadAccessService;
@@ -107,8 +108,11 @@ public class LeadController {
                     stageId)));
     }
 
+    /**
+     * Excel eksport. Doira {@code LeadService} da ({@link com.crm.service.LeadScope}): SA, ADMIN, SALES_HEAD — hammasi;
+     * SALES_MANAGER — faqat o'z lidlari ({@code operatorId} e'tiborga olinmaydi).
+     */
     @GetMapping("/export")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public ResponseEntity<byte[]> exportLeads(
             @RequestParam(name = "fromDate", required = false) String fromDate,
             @RequestParam(name = "toDate", required = false) String toDate,
@@ -278,17 +282,26 @@ public class LeadController {
     }
 
     /**
-     * Lid kartasining yagona xronologik lentasi: vazifalar, bosqich
-     * o'tishlari, izohlar, mas'ul almashuvi va lidning yaratilgani.
-     * Ochiq vazifalar lentaga aralashmaydi — {@code openTasks} maydonida.
+     * Lid "Lenta"si — bitta xronologik oqim ({@link LeadFeedService}): CREATED, STAGE_CHANGED, ASSIGNEE_CHANGED,
+     * FIELD_CHANGED, COMMENT, NOTE, TASK_CREATED / TASK_DONE / TASK_CANCELLED / TASK_RESCHEDULED, CALL, CONVERTED.
+     * Kursorli: {@code ?before=<nextBefore>&limit=50}; javob {@code {items, nextBefore, hasMore, openTasks}}.
+     *
+     * <p>ESKI shakl (deprecated, hozirgi frontend uchun): {@code page}/{@code size} berilsa va {@code before}/{@code limit}
+     * berilmasa — {@link LeadTimelineService} ning {@code {items, page, openTasks}} javobi o'zgarishsiz.
      */
     @GetMapping("/{id:\\d+}/timeline")
-    public ResponseEntity<ApiResponse<LeadTimelineResponse>> getTimeline(
-            @PathVariable Long id,
-            @RequestParam(name = "page", defaultValue = "0") int page,
-            @RequestParam(name = "size", defaultValue = "50") int size) {
-        return ResponseEntity.ok(ApiResponse.success(
-                leadTimelineService.getTimeline(id, page, size)));
+    public ResponseEntity<ApiResponse<Object>> getTimeline(
+            @PathVariable(name = "id") Long id,
+            @RequestParam(name = "before", required = false) String before,
+            @RequestParam(name = "limit", required = false) Integer limit,
+            @RequestParam(name = "page", required = false) Integer page,
+            @RequestParam(name = "size", required = false) Integer size) {
+        boolean legacy = (page != null || size != null) && before == null && limit == null;
+        if (legacy) {
+            return ResponseEntity.ok(ApiResponse.success(leadTimelineService.getTimeline(
+                    id, page != null ? page : 0, size != null ? size : 50)));
+        }
+        return ResponseEntity.ok(ApiResponse.success(leadFeedService.getFeed(id, before, limit)));
     }
 
     @PostMapping("/{leadId:\\d+}/notes")

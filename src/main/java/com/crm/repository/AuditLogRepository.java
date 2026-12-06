@@ -26,6 +26,9 @@ public interface AuditLogRepository
     List<AuditLog> findByEntityTypeAndEntityIdAndActionOrderByCreatedAtDesc(
         String entityType, Long entityId, String action);
 
+    /** Lid lentasi: lid vazifalarining audit yozuvlari (muddat ko'chirilishi — TASK_RESCHEDULED). */
+    List<AuditLog> findByEntityTypeAndEntityIdIn(String entityType, Collection<Long> entityIds);
+
     @Query("SELECT DISTINCT a.action FROM AuditLog a ORDER BY a.action")
     List<String> findDistinctActions();
 

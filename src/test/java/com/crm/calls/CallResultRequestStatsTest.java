@@ -229,7 +229,7 @@ class CallResultRequestStatsTest extends CallsItBase {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.content.length()").value(1))
             .andExpect(jsonPath("$.data.content[0].lead.id").value(leadId));
-        mvc.perform(get("/api/leads/" + leadId + "/calls").with(as(sm2))).andExpect(status().isForbidden());
+        mvc.perform(get("/api/leads/" + leadId + "/calls").with(as(sm2))).andExpect(status().isNotFound());
         mvc.perform(get("/api/students/" + studentId + "/calls").with(as(sm2)))
             .andExpect(jsonPath("$.data.content.length()").value(1));
         mvc.perform(get("/api/students/" + studentId + "/calls").with(as(staff(UserRole.SUPER_ADMIN))))

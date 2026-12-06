@@ -48,9 +48,15 @@ public class StudentController {
             @RequestParam(required = false) StudentStatus status,
             @RequestParam(name = "source", required = false) String source,
             @RequestParam(name = "trial", required = false) Boolean trial,
-            @RequestParam(name = "lastTeacherId", required = false) Long lastTeacherId) {
+            @RequestParam(name = "lastTeacherId", required = false) Long lastTeacherId,
+            @RequestParam(name = "sinceFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate sinceFrom,
+            @RequestParam(name = "sinceTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate sinceTo) {
         return ResponseEntity.ok(ApiResponse.success(
-            studentService.getAllStudents(page, size, search, status, source, trial, lastTeacherId)));
+            studentService.getAllStudents(page, size, search, status, source, trial, lastTeacherId, sinceFrom, sinceTo)));
     }
 
     @GetMapping("/{id}/groups")
@@ -287,8 +293,14 @@ public class StudentController {
 
     @GetMapping("/stats")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
-    public ResponseEntity<ApiResponse<Map<String, Object>>> getStats() {
-        return ResponseEntity.ok(ApiResponse.success(studentService.getStudentStats()));
+    public ResponseEntity<ApiResponse<Map<String, Object>>> getStats(
+            @RequestParam(name = "sinceFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate sinceFrom,
+            @RequestParam(name = "sinceTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate sinceTo) {
+        return ResponseEntity.ok(ApiResponse.success(studentService.getStudentStats(sinceFrom, sinceTo)));
     }
 
     // Ketgan o'quvchilar (LEFT, GRADUATED): oxirgi guruh, chiqish sanasi va sababi bilan

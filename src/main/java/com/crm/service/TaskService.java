@@ -761,7 +761,8 @@ public class TaskService {
         boolean isAssignee = task.getAssignedTo() != null
             && current.getId().equals(task.getAssignedTo().getId());
         if (!isAssignee) {
-            throw new ForbiddenException("Bu vazifa sizga tegishli emas");
+            // Begona vazifa — 404 (lid kartasi bilan bir xil: borligi ham oshkor qilinmaydi)
+            throw new ResourceNotFoundException("Task", task.getId());
         }
     }
 

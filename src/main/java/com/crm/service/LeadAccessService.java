@@ -8,6 +8,8 @@ import com.crm.exception.ResourceNotFoundException;
 import com.crm.repository.LeadRepository;
 import com.crm.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.jpa.domain.Specification;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Service;
@@ -24,8 +26,13 @@ import java.util.Set;
  * <ul>
  *   <li>ADMIN, SUPER_ADMIN, SALES_HEAD — hamma lidlar va vazifalar, cheklovsiz; lidni istalgan
  *       operatorga (qayta) tayinlaydi;</li>
- *   <li>SALES_MANAGER — faqat {@code assignedUser} o'zi bo'lgan lidlar.</li>
+ *   <li>SALES_MANAGER — faqat {@code assignedUser} o'zi bo'lgan lidlar ({@code app.leads.sales-see-unassigned=true}
+ *       bo'lsa biriktirilmaganlari ham).</li>
  * </ul>
+ *
+ * <p>Doira {@link LeadScope} sifatida qaytadi ({@link #currentScope()}): ro'yxat so'rovlari uning
+ * {@link LeadScope#toSpec()} ini qo'shadi, bitta lidga murojaat {@link #assertCanAccessLead(Lead)} dan o'tadi.
+ * Ko'rinmaydigan lid — <b>404</b> (403 emas): sotuvchi begona lid borligini ham bilmasligi kerak.
  *
  * <p>Boshqa rol shu servisga yetib kelsa — 403. Bu "ochiq qolib ketish"
  * xavfini yopadi: {@code SecurityConfig} da yangi rol qo'shilsa ham u
@@ -45,6 +52,10 @@ public class LeadAccessService {
 
     private final UserRepository userRepository;
     private final LeadRepository leadRepository;
+
+    /** true — SALES_MANAGER biriktirilmagan lidlarni ham ko'radi (ro'yxat, kanban, karta). Standart: false. */
+    @Value(value = "${app.leads.sales-see-unassigned:false}")
+    private boolean salesSeeUnassigned;
 
     public User getCurrentUserOrThrow() {
         Authentication auth = SecurityContextHolder.getContext().getAuthentication();
@@ -87,38 +98,60 @@ public class LeadAccessService {
     }
 
     /**
-     * Cheklov doirasi: to'liq huquqda {@code empty}, SALES_MANAGER uchun
-     * o'zining {@code userId} si. Ro'yxat so'rovlari shu qiymatni
-     * {@code assignedUserId} filtri sifatida majburlab qo'yadi.
+     * Joriy foydalanuvchining lid doirasi — YAGONA qoida. Lidlarga ruxsati yo'q rol — 403.
      */
-    public Optional<Long> resolveOperatorScope() {
+    public LeadScope currentScope() {
         User user = getCurrentUserOrThrow();
         if (FULL_ACCESS_ROLES.contains(user.getRole())) {
-            return Optional.empty();
+            return LeadScope.all();
         }
         if (user.getRole() == UserRole.SALES_MANAGER) {
-            return Optional.of(user.getId());
+            return LeadScope.own(user.getId(), salesSeeUnassigned);
         }
         throw new ForbiddenException("Lidlarga ruxsat yo'q");
     }
 
-    public void assertCanAccessLead(Long leadId) {
-        if (hasFullAccess()) {
-            return;
-        }
+    /** Ro'yxat so'rovlari uchun: joriy doiradagi lidlar. */
+    public Specification<Lead> visibleLeads() {
+        return currentScope().toSpec();
+    }
+
+    /**
+     * Cheklov doirasi: to'liq huquqda {@code empty}, SALES_MANAGER uchun o'zining {@code userId} si.
+     * Endi faqat "cheklanganmi + kim" savoli uchun (yangi lid / vazifa mas'ulini aniqlash, vazifalar ro'yxati);
+     * lidlarni filtrlash — {@link #currentScope()}.
+     */
+    public Optional<Long> resolveOperatorScope() {
+        return Optional.ofNullable(currentScope().userId());
+    }
+
+    /** Lid yo'q yoki doiradan tashqarida — 404. */
+    public Lead requireVisibleLead(Long leadId) {
         Lead lead = leadRepository.findById(leadId)
             .orElseThrow(() -> new ResourceNotFoundException("Lead", leadId));
         assertCanAccessLead(lead);
+        return lead;
+    }
+
+    /**
+     * Istisnosiz tekshiruv: lid bor va joriy doirada. Lidlarga ruxsati yo'q rol (403 o'rniga) — false.
+     */
+    public boolean canSeeLead(Long leadId) {
+        try {
+            LeadScope scope = currentScope();
+            return leadRepository.findById(leadId).map(scope::permits).orElse(false);
+        } catch (ForbiddenException e) {
+            return false;
+        }
+    }
+
+    public void assertCanAccessLead(Long leadId) {
+        requireVisibleLead(leadId);
     }
 
     public void assertCanAccessLead(Lead lead) {
-        Optional<Long> scope = resolveOperatorScope();
-        if (scope.isEmpty()) {
-            return;
-        }
-        Long ownerId = lead.getAssignedUser() != null ? lead.getAssignedUser().getId() : null;
-        if (ownerId == null || !ownerId.equals(scope.get())) {
-            throw new ForbiddenException("Bu lid sizga biriktirilmagan");
+        if (!currentScope().permits(lead)) {
+            throw new ResourceNotFoundException("Lead", lead.getId());
         }
     }
 }

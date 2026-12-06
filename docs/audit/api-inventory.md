@@ -10,6 +10,70 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-07): sotuvchi faqat o'z lidlarini ko'radi, kursorli lid "Lenta"si, o'quvchi bo'lgan sana
+
+Migratsiya **yo'q** (`studentSince` hisoblanadi, saqlanmaydi). Yangi sozlama: **`app.leads.sales-see-unassigned`**
+(standart `false`; env orqali `APP_LEADS_SALES_SEE_UNASSIGNED=true`) — `true` bo'lsa SALES_MANAGER biriktirilmagan
+lidlarni ham ko'radi (ro'yxat, kanban "Biriktirilmagan" ustuni, karta, qidiruv, eksport).
+
+**Lid ko'rinish qoidasi — bitta joyda:** `service/LeadScope.java` (`LeadAccessService.currentScope()`): SA, A, SH —
+hammasi; SM — `assigned_user_id = o'zi` (+ biriktirilmaganlar, sozlama bo'lsa); boshqa rollar — 403 (o'zgarmagan).
+Ro'yxat so'rovlari `LeadScope.toSpec()` ni qo'shadi, bitta lidga murojaat `assertCanAccessLead` / `requireVisibleLead`
+dan o'tadi. **Ko'rinmaydigan lid — endi 404** (avval 403 `Bu lid sizga biriktirilmagan`). Testlar:
+`security/LeadVisibilityTest`, `security/LeadFeedTest`, `billing/StudentSinceTest`.
+
+| Endpoint | Rollar | O'zgarish |
+|---|---|---|
+| `GET /api/leads`, `GET /api/leads/kanban-stats`, `GET /api/leads/stats/without-task` | SA, A, SH, SM | Doira `LeadScope` dan. SM: so'rovdagi `assignedUserId` e'tiborga olinmaydi; `unassigned=true` — faqat sozlama yoqilganda (doira ichida toraytiradi), aks holda e'tiborsiz (o'z lidlari). Ustun sonlari va `totalAmount` doira bo'yicha |
+| `GET /api/leads/{id}` va lidga bog'liq hammasi: `/timeline`, `/tasks`, `/history`, `/notes`, `/comments`, `/calls`, `PATCH /status`, `/amount`, `POST /comments`, `/notes`, `/convert`, `POST /api/tasks {leadId}`, `POST /api/calls/requests {leadId}` | SA, A, SH, SM | Begona / biriktirilmagan lid (SM) — **404** (avval 403). `PATCH /api/calls/app/calls/{id}/result` dagi `calls.result.leadForbidden` (403) o'zgarmagan |
+| `GET /api/leads/export` | SA, A → **SA, A, SH, SM** | SH — hammasi; SM — faqat o'z lidlari (`operatorId` e'tiborga olinmaydi). Avval SH/SM — 403 |
+| `GET /api/search?q=` | barcha xodimlar | Yangi **`leads`** kaliti (max 5, yangi birinchi): `{id, type: "lead", name, subtitle: phone, url: "/leads/{id}", status}` — faqat SA, A, SH, SM da va doira bilan (SM — o'z lidlari; ism yoki telefon bo'yicha). Boshqa rollarda kalit yo'q. `total` ga qo'shiladi |
+| `GET /api/tasks/{id}`, `PATCH /api/tasks/{id}/**` | SA, A, SH, SM | SM uchun begona vazifa — **404** (avval 403). Ro'yxat qoidasi o'zgarmagan: SM — faqat o'ziga biriktirilgan vazifalar |
+| `GET /api/leads/stats`, `/operators`, `PATCH /{id}/assign`, `/bulk-assign`, `DELETE`, `/bulk-delete` | — | O'zgarmagan (SM — 403) |
+
+**Lid "Lenta"si — `GET /api/leads/{id}/timeline?before=&limit=`** (`service/LeadFeedService.java`). Ruxsat — TASK 1
+qoidasi (begona — 404). Javob `ApiResponse<{items, nextBefore, hasMore, openTasks}>`:
+
+- `items[]` — `{id, type, at, actor: {id, name} | null, payload}`, tartib **`at DESC, id DESC`** (eng yangisi tepada).
+  `id` barqaror satr kalit: `lead:{id}:created`, `lead:{id}:converted`, `status:{id}`, `comment:{id}`, `note:{id}`,
+  `task:{id}:created|done|cancelled`, `audit:{id}[:field]`, `call:{id}`.
+- `limit` 1..200 (standart 50). `before` — oldingi javobdagi `nextBefore` (base64url `at|id` — bir xil vaqtli hodisalar
+  sahifalar orasida yo'qolmaydi / takrorlanmaydi) yoki ISO sana/vaqt (`2026-12-01`, `2026-12-01T10:00:00` — shundan
+  QAT'IY oldingilar). Noto'g'ri qiymat — 400. `nextBefore` — `hasMore = false` bo'lsa `null`.
+- `openTasks` — ochiq vazifalar (`TaskResponse`, muddat bo'yicha) — faqat birinchi sahifada (`before` yo'q), aks holda `null`.
+
+| `type` | Manba | `actor` | `payload` |
+|---|---|---|---|
+| `CREATED` | `leads` | yaratgan xodim; Meta — `{id: null, name: "Meta Lead Ads"}` | `origin` (`META` / `IMPORT` / `PHONE_CALL` / `STAFF` / `PUBLIC_FORM`), `source`, `fullName`, `phone`, `course`, `format`; Meta: `formId`, `formName`, `campaignId`, `campaignName`, `adsetId`, `adId`, `platform` (`meta_raw_json` dan); import: `importBatch` |
+| `STAGE_CHANGED` | `lead_status_history` | o'tkazgan | `from`, `fromLabel`, `to`, `toLabel`, `note`, `daysInPrevious` |
+| `ASSIGNEE_CHANGED` | `audit_logs` (Lead, `ASSIGN`) | biriktirgan | `from`, `to` (ism-familiya, audit yozganicha) |
+| `FIELD_CHANGED` | `audit_logs` (Lead, `CREATE`/`ASSIGN` dan tashqari) | o'zgartirgan | `field` (`amount`, `phone`, `fullName`, ...), `old`, `new`, `action`. `status`/`assignedUser`/texnik maydonlar — chiqmaydi (o'z turlari bor) |
+| `COMMENT` | `lead_comments` (eski izohlar, tizim izohlari: "To'lov qabul qilindi", qo'ng'iroq natijasi) | muallif | `commentId`, `text`, `statusAtComment` |
+| `NOTE` | `lead_notes` | muallif | `noteId`, `text`, `editable: true`, `updatedAt` |
+| `TASK_CREATED` | `tasks` | yaratgan | `taskId`, `title`, `taskType`, `taskTypeLabel`, `description`, `dueAt` (joriy), `allDay`, `assignee {id, name}`, `autoCreated`, `status` |
+| `TASK_DONE` / `TASK_CANCELLED` | `tasks` (`DONE` / `CANCELLED`) | yopgan | `taskId`, `title`, `taskType`, `taskTypeLabel`, `result` |
+| `TASK_RESCHEDULED` | `audit_logs` (Task, `dueAt` o'zgarishi — `/postpone` yoki `PATCH`) | ko'chirgan | `taskId`, `title`, `taskType`, `taskTypeLabel`, `from`, `to` |
+| `CALL` | `calls` + `call_recordings` | qo'ng'iroq egasi (operator) | `callId`, `direction` (`IN`/`OUT`/`MISSED`/`REJECTED`), `durationSec`, `phone`, `resultCode`, `note`, `recordingId` (yozuv bor va o'chirilmagan bo'lsa, aks holda `null` — ijro: `GET /api/calls/{callId}/recording`), `recordingDurationSec`. **SM faqat o'z qo'ng'iroqlarini ko'radi** (calls moduli qoidasi) |
+| `CONVERTED` | `leads.student_id` | o'quvchini yaratgan | `studentId`, `studentName`; `at` = `leads.converted_at` (bo'lmasa o'quvchi `created_at`) |
+
+> Audit 180 kun saqlanadi — eski lidda `ASSIGNEE_CHANGED` / `FIELD_CHANGED` / `TASK_RESCHEDULED` bo'lmasligi normal.
+> **Eski shakl (deprecated):** `?page=&size=` berilsa va `before`/`limit` berilmasa — avvalgi `LeadTimelineResponse`
+> `{items, page, openTasks}` o'zgarishsiz (hozirgi frontend shu bilan ishlaydi). Parametrsiz chaqiruv — yangi shakl.
+> Alohida endpointlar (`/comments`, `/notes`, `/history`, `/tasks`, `/calls`) o'zgarmagan.
+
+**O'quvchi bo'lgan sana — `studentSince`** (`service/StudentSince.java`, yagona qoida): har yozilma uchun "to'lovli
+bo'lgan kun" — sinovda (`is_trial`) — hisobga kirmaydi; `trial_converted_at` bor — u; aks holda `join_date`.
+`studentSince` = ularning eng ertasi (yopilgan yozilmalar ham); yo'q bo'lsa `students.created_at` sanasi.
+Tekshirish SQL: `docs/ops/student-since-preview.sql` (faqat o'qiydi).
+
+| Endpoint | Rollar | O'zgarish |
+|---|---|---|
+| `GET /api/students` | o'zgarmagan | Yangi query **`sinceFrom`**, **`sinceTo`** (`yyyy-MM-dd`, ikkala chegara ham KIRADI, ixtiyoriy) — `studentSince` bo'yicha; boshqa filtrlar (`status`, `trial`, `source`, `search`, o'qituvchi doirasi) bilan VA. `sinceTo < sinceFrom` yoki noto'g'ri format — 400. Javobda har qatorda yangi **`studentSince`** (`LocalDate`) |
+| `GET /api/students/stats` | SA, A | Yangi query `sinceFrom`, `sinceTo` — barcha kartalar (`total`, `active`, `trial`, `trialOverdue`, `frozen`, `left`, ..., `byGender`, `bySource`) shu oraliqdagi o'quvchilar bo'yicha; ta'riflar ro'yxat filtri bilan bir xil. Parametrsiz — avvalgidek |
+
+> Diagnoz: bu o'zgarishgacha `GET /api/students` va `/stats` da sana filtri umuman yo'q edi (ro'yxat `created_at DESC`
+> bo'yicha saralanadi). `admission_date` — qo'lda kiritiladigan / yaratilgan kun, "o'quvchi bo'lgan" kunni bildirmaydi.
+
 ## Yangilanishlar (2026-12-06, 3-qism): ochiq calls yo'llarida CORS
 
 Muammo (prod): `admin.adizone.uz` dan `GET https://api.adizone.uz/api/calls/app/version` — preflight'da
@@ -827,14 +891,14 @@ qaytarilganlarga tegmaydi), **V77** (`billing_held_applications`, UNIQUE `idempo
 
 | Soha | Endpoint | SH | Izoh (SM bilan farq) |
 |---|---|---|---|
-| Lidlar | `GET /api/leads`, `/kanban-stats`, `/{id}`, `/{id}/comments`, `/notes`, `/tasks`, `/timeline`, `/history` | ✅ hamma lid | SM — faqat o'ziga biriktirilgan |
+| Lidlar | `GET /api/leads`, `/kanban-stats`, `/{id}`, `/{id}/comments`, `/notes`, `/tasks`, `/timeline`, `/history` | ✅ hamma lid | SM — faqat o'ziga biriktirilgan (begonasi — 404, 2026-12-07 dan) |
 | | `POST /api/leads`, `PATCH /{id}/status`, `/amount`, `POST /{id}/comments`, `/notes` | ✅ hamma lid | `assignedUserId` — istalgan operator (SM — faqat o'zi) |
 | | `PATCH /api/leads/{id}/assign`, `POST /api/leads/bulk-assign`, `GET /api/leads/operators` | ✅ | 2026-10-11: mas'ulni o'zgartirish faqat SA va **SH** (A, SM — 403); operatorlar ro'yxati — SA, A, SH. Ro'yxatda SA, A, **SH**, SM |
 | | `GET /api/leads/stats` | ✅ | SM — 403 |
 | | `POST /api/leads/{id}/convert` | ✅ hamma lid | SM — faqat o'z lidi |
 | | `PUT /api/leads/notes/{id}` | faqat o'z izohi | hammaga bir xil (muallif) |
 | | `DELETE /api/leads/notes/{id}` | faqat **o'z** izohi | begona izoh — faqat SA/A (2026-10-02 dan; avval SH ham o'chirardi) |
-| | `GET /api/leads/export` | ❌ 403 | faqat SA/A |
+| | `GET /api/leads/export` | ✅ hammasi (2026-12-07 dan) | SM — faqat o'z lidlari |
 | Lid importi | `/api/leads/import/**`, `/api/import/**` | ❌ 403 | SA/A (partiyani o'chirish — SA) |
 | Lid bosqichlari | `GET /api/lead-stages` | ✅ | barcha xodimlar |
 | | `POST/PUT/DELETE /api/lead-stages/**`, `PATCH /reorder` | ❌ 403 | SA/A |
@@ -1927,7 +1991,7 @@ Yo'l tartibi: `/grid` va `/by-room` literal segmentlar bo'lgani uchun `/{id}` da
 | POST | `/api/leads/{id}/comments` | `addComment` (`:174`) | SA, ADMIN, SM | path `id`; body: `LeadCommentRequest` (@Valid) | `ApiResponse<LeadCommentResponse>`, **201**, "Izoh qo'shildi" | yo'q | ESKI izoh tizimi (`lead_comments`), tahrirlanmaydi. Yangisi — `/notes` |
 | GET | `/api/leads/{id}/comments` | `getComments` (`:183`) | SA, ADMIN, SM | path `id`; query `page` int=0, `size` int=20 (1..100) | `ApiResponse<PageResponse<LeadCommentResponse>>` | PageResponse, `createdAt DESC` (`service/LeadService.java:490-492`) | |
 | GET | `/api/leads/{id}/tasks` | `getTasks` (`:192`) | SA, ADMIN, SM | path `id` | `ApiResponse<List<TaskResponse>>` | yo'q | Ochiqlar yuqorida, keyin yopilganlar (`controller/LeadController.java:191`) |
-| GET | `/api/leads/{id}/timeline` | `getTimeline` (`:202`) | SA, ADMIN, SM | path `id`; query `page` int=0, `size` int=**50** (1..200, `service/LeadTimelineService.java:71,115`) | `ApiResponse<LeadTimelineResponse>` | O'Z shakli: `{items, page: PageInfo, openTasks}` — PageResponse EMAS | Xotirada sahifalanadi (`service/LeadTimelineService.java:115-125`) |
+| GET | `/api/leads/{id}/timeline` | `getTimeline` | SA, ADMIN, SH, SM | path `id`; query `before`, `limit` (1..200, 50) — **2026-12-07 dan kursorli** (`service/LeadFeedService.java`, yuqoridagi "Yangilanishlar 2026-12-07"); eski `page`/`size` — deprecated | `ApiResponse<LeadFeedResponse>` (`{items, nextBefore, hasMore, openTasks}`); eski rejimda `LeadTimelineResponse` | O'Z shakli — PageResponse EMAS | Xotirada birlashtiriladi va saralanadi |
 | POST | `/api/leads/{leadId}/notes` | `addNote` (`:211`) | SA, ADMIN, SM | path `leadId: Long`; body `LeadNoteRequest` (@Valid) | `ApiResponse<LeadNoteResponse>`, **201**, "Izoh qo'shildi" | yo'q | Yangi izoh tizimi (`lead_notes`) |
 | GET | `/api/leads/{leadId}/notes` | `getNotes` (`:219`) | SA, ADMIN, SM | path `leadId` | `ApiResponse<List<LeadNoteResponse>>` | yo'q (to'liq ro'yxat) | |
 | PUT | `/api/leads/notes/{id}` | `updateNote` (`:226`) | SA, ADMIN, SM — faqat MUALLIF (admin ham boshqaning izohini tahrirlay olmaydi) (`service/LeadService.java:544-553`) | path `id` (izoh id); body `LeadNoteRequest` | `ApiResponse<LeadNoteResponse>`, "Izoh yangilandi" | yo'q | Matn `trim()` qilinadi |

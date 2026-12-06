@@ -8,7 +8,6 @@ import com.crm.entity.LeadStage;
 import com.crm.entity.PhoneCall;
 import com.crm.entity.Task;
 import com.crm.exception.CodedException;
-import com.crm.exception.ForbiddenException;
 import com.crm.repository.LeadRepository;
 import com.crm.repository.LeadStageRepository;
 import com.crm.repository.PhoneCallRepository;
@@ -131,12 +130,7 @@ public class CallResultService {
     }
 
     private boolean canAccessLead(Long leadId) {
-        try {
-            leadAccessService.assertCanAccessLead(leadId);
-            return true;
-        } catch (ForbiddenException e) {
-            return false;
-        }
+        return leadAccessService.canSeeLead(leadId);
     }
 
     private Long newestOpenLeadTask(Long leadId) {

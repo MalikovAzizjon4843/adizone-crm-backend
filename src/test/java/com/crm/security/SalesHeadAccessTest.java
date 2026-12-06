@@ -116,7 +116,8 @@ class SalesHeadAccessTest extends Phase5ItBase {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.data.totalElements").value(1))
             .andExpect(jsonPath("$.data.content[0].id").value(leadA.intValue()));
-        mvc.perform(get("/api/leads/" + leadB).with(as(managerA))).andExpect(status().isForbidden());
+        // Begona lid — 404 (borligi ham oshkor qilinmaydi, LeadScope)
+        mvc.perform(get("/api/leads/" + leadB).with(as(managerA))).andExpect(status().isNotFound());
 
         // Kanban: rahbar operator bo'yicha filtrlaydi; menejerda filtr majburan o'zi
         assertThat(kanbanTotal(head, null)).isEqualTo(3);
@@ -124,8 +125,8 @@ class SalesHeadAccessTest extends Phase5ItBase {
         assertThat(kanbanTotal(managerA, managerB.getId())).isEqualTo(1);   // baribir o'zining 1 tasi
         mvc.perform(get("/api/leads/stats").with(as(head))).andExpect(status().isOk());
         mvc.perform(get("/api/leads/stats").with(as(managerA))).andExpect(status().isForbidden());
-        // Butun baza eksporti — faqat ma'muriyat
-        mvc.perform(get("/api/leads/export").with(as(head))).andExpect(status().isForbidden());
+        // Eksport: rahbar — hammasi (LeadScope.all); menejer — faqat o'zinikini (LeadVisibilityTest)
+        mvc.perform(get("/api/leads/export").with(as(head))).andExpect(status().isOk());
     }
 
     @Test
@@ -203,7 +204,7 @@ class SalesHeadAccessTest extends Phase5ItBase {
         String body = "{\"studyFormat\":\"OFFLINE\"}";
         mvc.perform(post("/api/leads/" + leadB + "/convert").with(as(managerA))
                 .contentType(MediaType.APPLICATION_JSON).content(body))
-            .andExpect(status().isForbidden());
+            .andExpect(status().isNotFound());
         mvc.perform(post("/api/leads/" + leadB + "/convert").with(as(head))
                 .contentType(MediaType.APPLICATION_JSON).content(body))
             .andExpect(status().isCreated())

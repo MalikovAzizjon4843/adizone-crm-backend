@@ -38,6 +38,9 @@ public interface PhoneCallRepository extends JpaRepository<PhoneCall, Long>, Jpa
     @Query(value = "SELECT c.userId, MAX(c.startedAt) FROM PhoneCall c GROUP BY c.userId")
     List<Object[]> lastCallByUser();
 
+    /** Lid lentasi (CALL hodisalari) — {@code idx_calls_lead}. */
+    List<PhoneCall> findByLeadIdOrderByStartedAtDesc(Long leadId);
+
     List<PhoneCall> findByStartedAtGreaterThanEqualAndStartedAtLessThan(LocalDateTime from, LocalDateTime to);
 
     List<PhoneCall> findByUserIdAndStartedAtGreaterThanEqualAndStartedAtLessThan(Long userId, LocalDateTime from,

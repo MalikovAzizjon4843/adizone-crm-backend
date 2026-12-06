@@ -52,6 +52,11 @@ public class StudentResponse {
     /** Billing v2: eng yaqin nextPaymentDate dagi summalar. */
     private BigDecimal nextPaymentAmount;
     private LocalDateTime createdAt;
+    /**
+     * "O'quvchi bo'lgan sana" ({@code com.crm.service.StudentSince}): birinchi sinov bo'lmagan yozilma / sinovdan
+     * o'tgan kun, yo'q bo'lsa {@code createdAt} sanasi. Faqat ro'yxat ({@code GET /api/students}) javobida to'ldiriladi.
+     */
+    private LocalDate studentSince;
 
     // ── Joriy guruh yo'q bo'lsa (chiqib ketgan / muzlatilgan) — oxirgi guruh ──
     /** Oxirgi yopilgan yozilmaning guruhi; joriy guruh bo'lsa yoki yozilma yo'q bo'lsa null. */

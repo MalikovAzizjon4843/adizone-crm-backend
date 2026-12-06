@@ -72,6 +72,9 @@ app:
   attendance:
     # O'tgan kun davomatini ochish ruxsati (APPROVED) reviewedAt dan shuncha soat amal qiladi.
     unlock-valid-hours: 48
+  # Lidlar ko'rinishi (LeadScope): SALES_MANAGER faqat o'ziga biriktirilganlarni ko'radi; true — biriktirilmaganlarni ham.
+  leads:
+    sales-see-unassigned: ${APP_LEADS_SALES_SEE_UNASSIGNED:false}
   tasks:
     reminder:
       # Vazifa muddati eslatmasi (TaskDeadlineReminderJob, docs/design/notifications.md §4): qo'ng'iroqcha

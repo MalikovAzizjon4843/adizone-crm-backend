@@ -71,6 +71,7 @@ public class StudentService {
     private final BillingSnapshotService billingSnapshotService;
     private final com.crm.billing.StudentStatusService studentStatusService;
     private final StudentRosterService studentRosterService;
+    private final jakarta.persistence.EntityManager entityManager;
 
     @Transactional(readOnly = true)
     public PageResponse<StudentResponse> getAllStudents(int page, int size, String search, StudentStatus status) {
@@ -104,14 +105,27 @@ public class StudentService {
     @Transactional(readOnly = true)
     public PageResponse<StudentResponse> getAllStudents(int page, int size, String search, StudentStatus status,
                                                         String source, Boolean trial, Long lastTeacherId) {
+        return getAllStudents(page, size, search, status, source, trial, lastTeacherId, null, null);
+    }
+
+    /**
+     * {@code sinceFrom} / {@code sinceTo} — "o'quvchi bo'lgan sana" ({@link StudentSince}) oralig'i, ikkala chegara
+     * ham kiradi. Berilsa boshqa filtrlar bilan birga Specification yo'lidan o'tadi.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<StudentResponse> getAllStudents(int page, int size, String search, StudentStatus status,
+                                                        String source, Boolean trial, Long lastTeacherId,
+                                                        LocalDate sinceFrom, LocalDate sinceTo) {
+        validateSinceRange(sinceFrom, sinceTo);
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
         Page<Student> studentPage;
 
         var teacherScope = teacherAccessService.resolveTeacherScope();
-        if ((source != null && !source.isBlank()) || trial != null || lastTeacherId != null) {
+        boolean sinceFiltered = sinceFrom != null || sinceTo != null;
+        if ((source != null && !source.isBlank()) || trial != null || lastTeacherId != null || sinceFiltered) {
             studentPage = studentRepository.findAll(
                 filterSpec(search, status, source, trial, teacherScope.map(t -> t.getId()).orElse(null),
-                    lastTeacherId), pageable);
+                    lastTeacherId).and(StudentSince.between(sinceFrom, sinceTo)), pageable);
         } else if (teacherScope.isPresent()) {
             Long teacherId = teacherScope.get().getId();
             if (search != null && !search.isBlank()) {
@@ -608,6 +622,19 @@ public class StudentService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> getStudentStats() {
+        return getStudentStats(null, null);
+    }
+
+    /**
+     * Holat kartalari. {@code sinceFrom}/{@code sinceTo} berilsa — barcha sonlar shu "o'quvchi bo'lgan sana" oralig'idagi
+     * o'quvchilar bo'yicha (ro'yxat filtri bilan bir xil {@link StudentSince#between}); berilmasa — avvalgi so'rovlar.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getStudentStats(LocalDate sinceFrom, LocalDate sinceTo) {
+        validateSinceRange(sinceFrom, sinceTo);
+        if (sinceFrom != null || sinceTo != null) {
+            return studentStatsWithin(StudentSince.between(sinceFrom, sinceTo));
+        }
         Map<StudentStatus, Long> byStatus = new java.util.EnumMap<>(StudentStatus.class);
         for (Object[] row : studentRepository.countGroupedByStatus()) {
             if (row[0] != null) {
@@ -638,6 +665,84 @@ public class StudentService {
         stats.put("bySource", bySource);
 
         return stats;
+    }
+
+    /**
+     * {@link #getStudentStats()} bilan bir xil kalitlar va ta'riflar, lekin faqat {@code scope} dagi o'quvchilar
+     * (Criteria). "Faol" = ACTIVE − sinovda; "Sinovda" — ochiq sinov yozilmasi ({@code filterSpec(trial=true)} bilan
+     * bir xil); "Sinov muddati o'tgan" — shulardan {@code payment_start_date < bugun}.
+     */
+    private Map<String, Object> studentStatsWithin(
+            org.springframework.data.jpa.domain.Specification<Student> scope) {
+        Map<StudentStatus, Long> byStatus = new java.util.EnumMap<>(StudentStatus.class);
+        for (Object[] row : groupCount(scope, "status")) {
+            if (row[0] != null) {
+                byStatus.put((StudentStatus) row[0], ((Number) row[1]).longValue());
+            }
+        }
+        var active = scope.and((root, q, cb) -> cb.equal(root.get("status"), StudentStatus.ACTIVE));
+        long activeAll = byStatus.getOrDefault(StudentStatus.ACTIVE, 0L);
+        long trial = studentRepository.count(active.and(filterSpec(null, null, null, true, null, null)));
+        LocalDate today = billingStatusService.today();
+        long trialOverdue = studentRepository.count(active.and((root, q, cb) -> {
+            var sq = q.subquery(Long.class);
+            var sg = sq.from(StudentGroup.class);
+            sq.select(sg.get("id")).where(
+                cb.equal(sg.get("student"), root),
+                cb.isTrue(sg.get("isTrial")),
+                cb.isTrue(sg.get("isActive")),
+                cb.isNull(sg.get("frozenFrom")),
+                cb.lessThan(sg.get("paymentStartDate"), today));
+            return cb.exists(sq);
+        }));
+
+        Map<String, Object> stats = new LinkedHashMap<>();
+        stats.put("total", studentRepository.count(scope));
+        stats.put("active", activeAll - trial);
+        stats.put("trial", trial);
+        stats.put("trialOverdue", trialOverdue);
+        stats.put("frozen", byStatus.getOrDefault(StudentStatus.FROZEN, 0L));
+        stats.put("left", byStatus.getOrDefault(StudentStatus.LEFT, 0L));
+        stats.put("suspended", byStatus.getOrDefault(StudentStatus.SUSPENDED, 0L));
+        stats.put("graduated", byStatus.getOrDefault(StudentStatus.GRADUATED, 0L));
+        stats.put("finished", byStatus.getOrDefault(StudentStatus.FINISHED, 0L));
+        stats.put("archived", byStatus.getOrDefault(StudentStatus.ARCHIVED, 0L));
+
+        Map<String, Long> byGender = new LinkedHashMap<>();
+        for (Object[] row : groupCount(scope.and((root, q, cb) -> cb.isNotNull(root.get("gender"))), "gender")) {
+            byGender.put((String) row[0], ((Number) row[1]).longValue());
+        }
+        stats.put("byGender", byGender);
+
+        Map<String, Long> bySource = new LinkedHashMap<>();
+        for (Object[] row : groupCount(scope, "marketingSource")) {
+            if (row[0] != null) {
+                bySource.put(row[0].toString(), ((Number) row[1]).longValue());
+            }
+        }
+        stats.put("bySource", bySource);
+        return stats;
+    }
+
+    /** {@code [attribute, count]} — spec bo'yicha GROUP BY. */
+    private List<Object[]> groupCount(org.springframework.data.jpa.domain.Specification<Student> spec,
+                                      String attribute) {
+        var cb = entityManager.getCriteriaBuilder();
+        var cq = cb.createQuery(Object[].class);
+        var root = cq.from(Student.class);
+        cq.multiselect(root.get(attribute), cb.count(root));
+        var where = spec.toPredicate(root, cq, cb);
+        if (where != null) {
+            cq.where(where);
+        }
+        cq.groupBy(root.get(attribute));
+        return entityManager.createQuery(cq).getResultList();
+    }
+
+    private static void validateSinceRange(LocalDate from, LocalDate to) {
+        if (from != null && to != null && to.isBefore(from)) {
+            throw new BadRequestException("sinceTo sinceFrom dan oldin bo'lishi mumkin emas");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -842,12 +947,14 @@ public class StudentService {
      */
     private List<StudentResponse> toListResponses(List<Student> students) {
         List<Long> ids = students.stream().map(Student::getId).collect(Collectors.toList());
+        Map<Long, LocalDate> since = StudentSince.load(entityManager, students);
         Map<Long, StudentGroup> currentGroups = loadCurrentGroups(ids);
         List<Long> withoutGroup = ids.stream().filter(id -> !currentGroups.containsKey(id)).toList();
         Map<Long, StudentGroup> lastGroups = studentRosterService.lastClosedEnrollments(withoutGroup);
         List<StudentResponse> out = new ArrayList<>(students.size());
         for (Student s : students) {
             StudentResponse r = toResponse(s, currentGroups.get(s.getId()));
+            r.setStudentSince(since.get(s.getId()));
             StudentGroup last = lastGroups.get(s.getId());
             if (last != null && last.getGroup() != null) {
                 Group g = last.getGroup();

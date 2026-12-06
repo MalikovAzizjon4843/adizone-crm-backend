@@ -277,17 +277,15 @@ public class LeadService {
             int page, int size, String status, String search,
             Long assignedUserId, Boolean unassigned,
             String fromDate, String toDate, String source, List<Long> stageIds) {
-        // SALES_MANAGER uchun operator filtri majburlab qo'yiladi: so'rovdagi
-        // assignedUserId ham, unassigned ham e'tiborga olinmaydi.
-        Optional<Long> scope = leadAccessService.resolveOperatorScope();
-        Long effectiveUserId = scope.orElse(assignedUserId);
-        Boolean effectiveUnassigned = scope.isPresent() ? null : unassigned;
+        // Doira (LeadScope) so'rovga majburan qo'shiladi; SALES_MANAGER da so'rovdagi assignedUserId e'tiborga
+        // olinmaydi, unassigned — faqat sales-see-unassigned yoqilgan bo'lsa (doira ichida toraytiradi).
+        LeadScope scope = leadAccessService.currentScope();
 
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
         Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by("createdAt").descending());
-        Specification<Lead> spec = buildLeadSpec(
-            status, search, effectiveUserId, effectiveUnassigned, fromDate, toDate, source);
+        Specification<Lead> spec = scopedLeadSpec(scope,
+            status, search, assignedUserId, unassigned, fromDate, toDate, source);
         List<Long> ids = stageIds == null ? List.of()
             : stageIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
         if (!ids.isEmpty()) {
@@ -300,10 +298,7 @@ public class LeadService {
 
     @Transactional(readOnly = true)
     public LeadResponse getById(Long id) {
-        Lead lead = leadRepository.findById(id)
-                .orElseThrow(() -> new ResourceNotFoundException("Lead", id));
-        leadAccessService.assertCanAccessLead(lead);
-        return toResponse(lead);
+        return toResponse(leadAccessService.requireVisibleLead(id));
     }
 
     /**
@@ -861,7 +856,7 @@ public class LeadService {
     public LeadKanbanStatsResponse getKanbanStats(
             String search, Long assignedUserId, Boolean unassigned,
             String fromDate, String toDate, String source) {
-        Optional<Long> scope = leadAccessService.resolveOperatorScope();
+        LeadScope scope = leadAccessService.currentScope();
         boolean filtered = (search != null && !search.isBlank())
                 || assignedUserId != null
                 || Boolean.TRUE.equals(unassigned)
@@ -870,15 +865,11 @@ public class LeadService {
                 || (source != null && !source.isBlank());
 
         List<Object[]> rows;
-        if (filtered) {
-            Long effectiveUserId = scope.orElse(assignedUserId);
-            Boolean effectiveUnassigned = scope.isPresent() ? null : unassigned;
-            rows = countKanbanGrouped(buildLeadSpec(
-                    null, search, effectiveUserId, effectiveUnassigned, fromDate, toDate, source));
+        if (filtered || scope.isRestricted()) {
+            rows = countKanbanGrouped(scopedLeadSpec(scope,
+                    null, search, assignedUserId, unassigned, fromDate, toDate, source));
         } else {
-            rows = scope
-                    .map(leadRepository::countKanbanGroupedByUser)
-                    .orElseGet(leadRepository::countKanbanGrouped);
+            rows = leadRepository.countKanbanGrouped();
         }
 
         // Bosqichlar tartibi lead_stages dan — bo'sh ustun ham qaytadi.
@@ -1039,15 +1030,11 @@ public class LeadService {
     @Transactional(readOnly = true)
     public LeadWithoutTaskStatsResponse getWithoutTaskStats(
             String status, Boolean requiredOnly, int page, int size) {
-        Optional<Long> scope = leadAccessService.resolveOperatorScope();
         Set<String> requiredCodes = leadStageService.requiredTaskCodes();
         boolean onlyRequired = Boolean.TRUE.equals(requiredOnly);
 
-        Specification<Lead> base = withoutOpenTaskSpec(leadStageService.closedCodes());
-        if (scope.isPresent()) {
-            Long userId = scope.get();
-            base = base.and((root, query, cb) -> cb.equal(root.get("assignedUser").get("id"), userId));
-        }
+        Specification<Lead> base = withoutOpenTaskSpec(leadStageService.closedCodes())
+            .and(leadAccessService.visibleLeads());
         if (onlyRequired) {
             base = base.and((root, query, cb) -> requiredCodes.isEmpty()
                 ? cb.disjunction()
@@ -1150,6 +1137,20 @@ public class LeadService {
         result.put("migrated", migrated);
         result.put("totalUpdated", migrated.values().stream().mapToInt(Integer::intValue).sum());
         return result;
+    }
+
+    /**
+     * {@link #buildLeadSpec} + doira. Cheklangan foydalanuvchida so'rovdagi {@code assignedUserId} tashlanadi (baribir
+     * o'zi), {@code unassigned} esa faqat doira biriktirilmaganlarni qamrasa qoladi — aks holda filtr bo'sh natija
+     * emas, o'z lidlari qaytadi (avvalgi xatti-harakat).
+     */
+    private Specification<Lead> scopedLeadSpec(LeadScope scope,
+            String status, String search, Long assignedUserId, Boolean unassigned,
+            String fromDate, String toDate, String source) {
+        Long userFilter = scope.isAll() ? assignedUserId : null;
+        Boolean unassignedFilter = scope.includeUnassigned() ? unassigned : null;
+        return buildLeadSpec(status, search, userFilter, unassignedFilter, fromDate, toDate, source)
+            .and(scope.toSpec());
     }
 
     private Specification<Lead> buildLeadSpec(
@@ -1418,7 +1419,9 @@ public class LeadService {
 
     @Transactional(readOnly = true)
     public byte[] exportLeadsXlsx(String fromDate, String toDate, String status, Long operatorId) {
-        Specification<Lead> spec = buildLeadSpec(status, null, operatorId, null, fromDate, toDate, null);
+        // Doira: SALES_MANAGER faqat o'z lidlarini eksport qiladi (operatorId e'tiborga olinmaydi)
+        Specification<Lead> spec = scopedLeadSpec(leadAccessService.currentScope(),
+            status, null, operatorId, null, fromDate, toDate, null);
         List<Lead> leads = leadRepository.findAll(spec, Sort.by("createdAt").descending());
 
         List<Long> leadIds = leads.stream().map(Lead::getId).toList();
