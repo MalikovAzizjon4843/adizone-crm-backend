@@ -10,6 +10,15 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-06, 3-qism): ochiq calls yo'llarida CORS
+
+Muammo (prod): `admin.adizone.uz` dan `GET https://api.adizone.uz/api/calls/app/version` — preflight'da
+`Access-Control-Allow-Origin` yo'q (ochiq zanjirda `.cors` o'chiq edi). Migratsiya yo'q.
+
+| Endpoint | Tafsilot |
+|---|---|
+| `GET /api/calls/app/version`, `GET /api/calls/download/latest.apk` | Ochiq zanjir (`CallsSecurityConfig.callsPublicSecurityFilterChain`) endi admin zanjiri bilan **aynan o'sha** `corsConfigurationSource` ni ishlatadi (`SecurityConfig.ALLOWED_ORIGIN_PATTERNS`, yangi origin qo'shilmagan). Ruxsat etilgan origin'dan `OPTIONS` preflight — **200** va `Access-Control-Allow-Origin`, `Access-Control-Allow-Credentials: true`; `GET` javobida ham sarlavha. Ruxsat etilmagan origin — sarlavha yo'q (Spring `CorsFilter` 403 qaytaradi). `Origin` siz so'rov (mobil ilova) — o'zgarmagan. Qurilma zanjiri (`/api/calls/app/**` ning qolgani) — CORS siz, o'zgarmagan |
+
 ## Yangilanishlar (2026-12-06, 2-qism): "Adizone Calls" APK relizlari — CRM orqali tarqatish va yangilash
 
 Migratsiya **V94** `call_app_releases` (idempotent, qo'lda: `psql -X -v ON_ERROR_STOP=1 -f V94__call_app_releases.sql`).
@@ -22,7 +31,7 @@ Batafsil: [calls.md §7.5](../design/calls.md). Ops: nginx'da `location = /api/c
 | `GET /api/calls/releases` | SA | **Yangi.** Relizlar `versionCode` kamayish tartibida; `latest` — hozir beriladigani (faol, eng katta versionCode), `downloadUrl` faqat unda |
 | `PATCH /api/calls/releases/{id}` | SA | **Yangi.** `{active?, minSupportedVersionCode?}` — faollashtirish / nofaol qilish (ortga qaytarish), majburiy yangilanish chegarasi |
 | `GET /api/calls/app/version` | **ochiq** (token ixtiyoriy) | Avvalgidek ochiq: tokensiz, noto'g'ri yoki bekor qilingan token bilan ham **200** (401 emas), 426 tekshiruvi yo'q. Javob `{success, data}`; qo'shildi: `downloadUrl` (to'liq URL — `app.base-url`, standart `https://api.adizone.uz`, + `/api/calls/download/latest.apk`), `versionCode`, `versionName`, `minSupportedVersionCode`, `sha256`, `sizeBytes`, `notes`, `releasedAt` (reliz yo'q — `null`); `latest`/`apkUrl` — faol relizdan (yo'q — env). Yaroqli `X-Device-Token` kelsa — qo'shimcha `device: {deviceId, appVersion, updateAvailable, upgradeRequired}` (aks holda maydon yo'q) |
-| `GET /api/calls/download/latest.apk` | **ochiq** | **Yangi.** Eng so'nggi faol reliz APK: `application/vnd.android.package-archive`, `Content-Disposition: attachment; filename="adizone-calls-{versionName}.apk"`, `ETag` = sha256. Reliz yo'q — 404 `calls.release.none`. `CallsSecurityConfig` ochiq zanjirida faqat shu yo'l va `GET /api/calls/app/version`; `/api/calls/app/**` ning qolgani tokensiz 401 |
+| `GET /api/calls/download/latest.apk` | **ochiq** | **Yangi.** Eng so'nggi faol reliz APK: `application/vnd.android.package-archive`, `Content-Disposition: attachment; filename="adizone-calls-{versionName}.apk"`, `ETag` = sha256. Reliz yo'q — 404 `calls.release.none`. `CallsSecurityConfig` ochiq zanjirida faqat shu yo'l va `GET /api/calls/app/version` (CORS — admin zanjiri bilan bir xil, 3-qism); `/api/calls/app/**` ning qolgani tokensiz 401 |
 | `GET /api/calls/devices` | SA | Elementga **`outdated`** qo'shildi — `appVersion` eng so'nggi faol relizdan past (reliz yo'q — `app.calls.app.latest-version`) |
 | `POST /api/calls/app/heartbeat` | qurilma | `updateAvailable`, `settings.latestVersion` — endi faol relizga nisbatan (yo'q — env) |
 

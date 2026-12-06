@@ -27,6 +27,7 @@ import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
@@ -261,6 +262,54 @@ class CallReleaseTest extends CallsItBase {
         mvc.perform(device(get("/api/calls/app/exclusions"), token))
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.code").value("calls.device.revoked"));
+    }
+
+    // ── CORS: ochiq zanjir (admin panel brauzerdan /version ni so'raydi) ──
+
+    @Test
+    void publicChain_cors_sameSourceAsAdminChain() throws Exception {
+        String admin = "https://admin.adizone.uz";
+        String evil = "https://evil.example.com";
+
+        // Preflight — 200 va Access-Control-Allow-Origin
+        mvc.perform(options("/api/calls/app/version")
+                .header(HttpHeaders.ORIGIN, admin)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization"))
+            .andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, admin))
+            .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_CREDENTIALS, "true"));
+        // Haqiqiy so'rov — sarlavha bor, javob odatdagidek
+        mvc.perform(get("/api/calls/app/version").header(HttpHeaders.ORIGIN, admin))
+            .andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, admin))
+            .andExpect(jsonPath("$.success").value(true));
+        // Tokensiz (mobil ilova — Origin yo'q) — o'zgarmagan
+        mvc.perform(get("/api/calls/app/version"))
+            .andExpect(status().isOk())
+            .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+        // Download yo'li ham shu zanjirda
+        mvc.perform(options(DOWNLOAD)
+                .header(HttpHeaders.ORIGIN, admin)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET"))
+            .andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, admin));
+
+        // Ruxsat etilmagan origin — sarlavha yo'q (CorsFilter rad etadi)
+        mvc.perform(options("/api/calls/app/version")
+                .header(HttpHeaders.ORIGIN, evil)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET")
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_HEADERS, "authorization"))
+            .andExpect(status().isForbidden())
+            .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+        mvc.perform(get("/api/calls/app/version").header(HttpHeaders.ORIGIN, evil))
+            .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
+
+        // Qurilma zanjiri (/api/calls/app/** ning qolgani) — o'zgarmagan: CORS yo'q
+        mvc.perform(options("/api/calls/app/exclusions")
+                .header(HttpHeaders.ORIGIN, admin)
+                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "GET"))
+            .andExpect(header().doesNotExist(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN));
     }
 
     // ── Ochiq yuklab olish ───────────────────────────────────────────────

@@ -18,6 +18,7 @@ import org.springframework.security.web.authentication.UsernamePasswordAuthentic
 import org.springframework.security.web.util.matcher.AndRequestMatcher;
 import org.springframework.security.web.util.matcher.AntPathRequestMatcher;
 import org.springframework.security.web.util.matcher.NegatedRequestMatcher;
+import org.springframework.web.cors.CorsConfigurationSource;
 
 import java.io.IOException;
 import java.time.LocalDateTime;
@@ -77,14 +78,21 @@ public class CallsSecurityConfig {
      * Ochiq yo'llar (docs/design/calls.md §4.9, §7.5) — faqat shu ikkitasi: {@link #VERSION_PATH} va
      * {@link CallReleaseService#DOWNLOAD_PATH}. {@code /api/calls/app/**} ning qolgani qurilma zanjirida,
      * {@code /api/calls/**} ning qolgani admin zanjirida (JWT). Admin zanjiridan oldin turishi shart.
+     *
+     * <p>CORS — admin zanjiri bilan AYNAN o'sha {@code corsConfigurationSource} ({@code SecurityConfig},
+     * {@code ALLOWED_ORIGIN_PATTERNS}): admin panel ({@code admin.adizone.uz}) brauzerdan {@code /version} ni so'raydi.
+     * Ruxsat etilgan origin'dan preflight ({@code OPTIONS}) — 200 va {@code Access-Control-Allow-Origin}; boshqa
+     * origin'ga sarlavha qo'yilmaydi. Qurilma zanjiri (mobil ilova) CORS siz qoladi.
      */
     @Bean
     @Order(value = 2)
-    public SecurityFilterChain callsPublicSecurityFilterChain(HttpSecurity http) throws Exception {
+    public SecurityFilterChain callsPublicSecurityFilterChain(HttpSecurity http,
+                                                             CorsConfigurationSource corsConfigurationSource)
+            throws Exception {
         http
             .securityMatcher(VERSION_PATH, CallReleaseService.DOWNLOAD_PATH)
             .csrf(AbstractHttpConfigurer::disable)
-            .cors(AbstractHttpConfigurer::disable)
+            .cors(cors -> cors.configurationSource(corsConfigurationSource))
             .authorizeHttpRequests(auth -> auth.anyRequest().permitAll())
             .sessionManagement(s -> s.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .requestCache(AbstractHttpConfigurer::disable);
