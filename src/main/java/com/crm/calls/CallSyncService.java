@@ -29,6 +29,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.stream.Collectors;
 
 /**
@@ -55,6 +56,8 @@ public class CallSyncService {
     static final String AUTO_LEAD_NAME = "Qo'ng'iroq";
     private static final DateTimeFormatter NOTE_TIME = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm");
     private static final int MAX_FUTURE_MINUTES = 10;
+    /** INFO logidagi element tafsilotlari (sabab + raqamning oxirgi 4 ta) soni chegarasi. */
+    private static final int LOG_DETAIL_LIMIT = 20;
     private static final Object[] PHONE_LOCKS = new Object[64];
 
     static {
@@ -105,7 +108,12 @@ public class CallSyncService {
         int created = 0;
         int duplicates = 0;
         int skipped = 0;
-        int rejected = 0;
+        int beforeSyncFrom = 0;
+        int unknown = 0;
+        int excluded = 0;
+        List<CallDtos.SyncError> errors = new ArrayList<>();
+        Map<String, Integer> reasons = new TreeMap<>();
+        List<String> details = new ArrayList<>();
 
         for (CallDtos.SyncItem item : items) {
             CallDtos.SyncResult r = processOne(item, device, owner, now, oldest, exclusions, existing, staffCache,
@@ -114,10 +122,27 @@ public class CallSyncService {
             switch (r.status()) {
                 case "CREATED" -> created++;
                 case "DUPLICATE" -> duplicates++;
-                case "SKIPPED" -> skipped++;
-                default -> rejected++;
+                case "SKIPPED" -> {
+                    skipped++;
+                    switch (r.reason()) {
+                        case "BEFORE_SYNC_FROM" -> beforeSyncFrom++;
+                        case "UNKNOWN_CONTACT" -> unknown++;
+                        case "EXCLUDED" -> excluded++;
+                        default -> {
+                            // STAFF, NO_NUMBER, TOO_OLD — skippedOther
+                        }
+                    }
+                }
+                default -> errors.add(new CallDtos.SyncError(r.key(), r.reason()));
+            }
+            if (r.reason() != null) {
+                reasons.merge(r.reason(), 1, Integer::sum);
+                if (details.size() < LOG_DETAIL_LIMIT) {
+                    details.add(r.reason() + " " + maskPhone(item == null ? null : item.phone()));
+                }
             }
         }
+        int rejected = errors.size();
 
         tx.executeWithoutResult(s -> deviceRepository.findById(device.getId()).ifPresent(d -> {
             d.setLastSyncAt(now);
@@ -125,11 +150,22 @@ public class CallSyncService {
             deviceRepository.save(d);
         }));
         touchedPhones.forEach(lookupService::evict);
-        if (created > 0) {
-            log.info("Qo'ng'iroqlar: qurilma #{} — {} yangi, {} takror, {} o'tkazildi, {} rad", device.getId(),
-                created, duplicates, skipped, rejected);
+        // Har sinxronda bitta qator: nega saqlanmagani shundan ko'rinadi (raqam — faqat oxirgi 4 ta)
+        log.info("Qo'ng'iroqlar sinxroni: qurilma #{} (user #{}, {}) — received={}, saved={}, duplicate={}, "
+                + "skipped={}, rejected={}, sabablar={}{}", device.getId(), owner.getId(), device.effectiveSyncMode(),
+            items.size(), created, duplicates, skipped, rejected, reasons, details.isEmpty() ? "" : " " + details);
+        return new CallDtos.SyncResponse(created, duplicates, skipped, rejected, results,
+            items.size(), created, duplicates, beforeSyncFrom, unknown, excluded,
+            skipped - beforeSyncFrom - unknown - excluded, errors);
+    }
+
+    /** Logga telefonning faqat oxirgi 4 raqami: {@code +998900455517} → {@code ***5517}; ≤ 4 raqam — {@code ***}. */
+    static String maskPhone(String raw) {
+        String digits = raw == null ? "" : raw.replaceAll("[^0-9]", "");
+        if (digits.isEmpty()) {
+            return "-";
         }
-        return new CallDtos.SyncResponse(created, duplicates, skipped, rejected, results);
+        return digits.length() <= 4 ? "***" : "***" + digits.substring(digits.length() - 4);
     }
 
     private CallDtos.SyncResult processOne(CallDtos.SyncItem item, CallDevice device, User owner, LocalDateTime now,

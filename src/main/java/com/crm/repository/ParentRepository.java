@@ -28,4 +28,7 @@ public interface ParentRepository extends JpaRepository<Parent, Long> {
 
     /** Mini App bog'lash (telegram-platform §3.4). */
     List<Parent> findByPhoneInAndIsActiveTrue(java.util.Collection<String> phones);
+
+    /** calls: formatlangan eski yozuvlar — LIKE naqshi, chaqiruvchi kanonik shaklni tekshiradi. */
+    List<Parent> findByPhoneLikeAndIsActiveTrue(String pattern);
 }

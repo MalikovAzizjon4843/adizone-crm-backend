@@ -20,6 +20,8 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Comparator;
 import java.util.List;
+import java.util.function.Function;
+import java.util.function.Supplier;
 
 /**
  * Telefon → CRM kontakti (docs/design/calls.md §4.1). Mavjud qoidalar qayta ishlatiladi: kanonik shakl —
@@ -29,6 +31,9 @@ import java.util.List;
  * <p>Ustuvorlik: <b>ochiq lid</b> (sotuv uchun amaliy ish) → <b>o'quvchi</b> (arxivlanmagan, avval ACTIVE) →
  * <b>ota-ona</b> ({@code parents} yoki {@code students.parent_phone}) → <b>yopiq lid</b> (eng oxirgisi) → UNKNOWN.
  * Arxivlangan o'quvchi hisobga olinmaydi — qaytib qo'ng'iroq qilsa yangi lid bo'ladi.
+ *
+ * <p>Aniq variantlar hech narsa topmasa — formatlangan eski yozuvlar ({@code +998 90 045 55 17}, {@code 90-045-55-17})
+ * bo'yicha zaxira qidiruv ({@link #digitsPattern}); natija {@link PhoneUtils#canonical} bilan tekshiriladi.
  */
 @Component
 @RequiredArgsConstructor
@@ -78,15 +83,39 @@ public class CallContactMatcher {
             return Match.UNKNOWN;
         }
         List<String> variants = MiniAppLinkService.variants(canonical);
+        Match exact = resolve(new Candidates(
+            () -> leadRepository.findByPhoneInOrderByCreatedAtDescIdDesc(variants),
+            () -> studentRepository.findByPhoneInAndStatusNot(variants, StudentStatus.ARCHIVED),
+            () -> parentRepository.findByPhoneInAndIsActiveTrue(variants),
+            () -> studentRepository.findByParentPhoneInAndStatusNot(variants, StudentStatus.ARCHIVED)));
+        if (exact.type() != PhoneCall.ContactType.UNKNOWN) {
+            return exact;
+        }
+        // 17.09.2026 (PhoneDeserializer) dan oldingi yozuvlar formatlangan holda qolgan ("+998 90 045 55 17") —
+        // aniq variantlar ularni topmaydi. Faqat aniq qidiruv bo'sh bo'lsa: LIKE + kanonik shakl tekshiruvi.
+        String pattern = digitsPattern(canonical);
+        return resolve(new Candidates(
+            () -> sameNumber(leadRepository.findByPhoneLikeOrderByCreatedAtDescIdDesc(pattern), Lead::getPhone, canonical),
+            () -> sameNumber(studentRepository.findByPhoneLikeAndStatusNot(pattern, StudentStatus.ARCHIVED),
+                Student::getPhone, canonical),
+            () -> sameNumber(parentRepository.findByPhoneLikeAndIsActiveTrue(pattern), Parent::getPhone, canonical),
+            () -> sameNumber(studentRepository.findByParentPhoneLikeAndStatusNot(pattern, StudentStatus.ARCHIVED),
+                Student::getParentPhone, canonical)));
+    }
 
-        List<Lead> leads = leadRepository.findByPhoneInOrderByCreatedAtDescIdDesc(variants);
+    /**
+     * Ustuvorlik: ochiq lid (bir nechta bo'lsa — eng yangisi) → o'quvchi → ota-ona → yopiq lid (eng yangisi). Bir
+     * raqamda bir nechta kontakt — xato emas, shu tartibda bittasi tanlanadi.
+     */
+    private Match resolve(Candidates c) {
+        List<Lead> leads = c.leads().get();
         for (Lead lead : leads) {
             if (!leadStageService.isClosed(lead.getStatus())) {
                 return new Match(PhoneCall.ContactType.LEAD, lead.getId(), null, null, lead.getFullName());
             }
         }
 
-        List<Student> self = studentRepository.findByPhoneInAndStatusNot(variants, StudentStatus.ARCHIVED);
+        List<Student> self = c.students().get();
         if (!self.isEmpty()) {
             Student s = self.stream()
                 .min(Comparator.comparing((Student x) -> x.getStatus() != StudentStatus.ACTIVE)
@@ -95,7 +124,7 @@ public class CallContactMatcher {
             return new Match(PhoneCall.ContactType.STUDENT, null, s.getId(), null, studentName(s));
         }
 
-        List<Parent> parents = parentRepository.findByPhoneInAndIsActiveTrue(variants);
+        List<Parent> parents = c.parents().get();
         if (!parents.isEmpty()) {
             Parent parent = parents.get(0);
             List<Student> children = studentParentRepository.findStudentsByParentIds(
@@ -103,7 +132,7 @@ public class CallContactMatcher {
             Long childId = children.isEmpty() ? null : children.get(0).getId();
             return new Match(PhoneCall.ContactType.PARENT, null, childId, parent.getId(), parent.getFullName());
         }
-        List<Student> byParentPhone = studentRepository.findByParentPhoneInAndStatusNot(variants, StudentStatus.ARCHIVED);
+        List<Student> byParentPhone = c.byParentPhone().get();
         if (!byParentPhone.isEmpty()) {
             Student child = byParentPhone.get(0);
             return new Match(PhoneCall.ContactType.PARENT, null, child.getId(), null,
@@ -115,6 +144,24 @@ public class CallContactMatcher {
             return new Match(PhoneCall.ContactType.LEAD, lead.getId(), null, null, lead.getFullName());
         }
         return Match.UNKNOWN;
+    }
+
+    private record Candidates(Supplier<List<Lead>> leads, Supplier<List<Student>> students,
+                              Supplier<List<Parent>> parents, Supplier<List<Student>> byParentPhone) {
+    }
+
+    /** {@code +998900455517} → {@code %9%0%0%4%5%5%5%1%7%}: oxirgi 9 raqam, orasida istalgan ajratgich. */
+    static String digitsPattern(String canonical) {
+        String last9 = canonical.substring(canonical.length() - 9);
+        StringBuilder sb = new StringBuilder("%");
+        for (char ch : last9.toCharArray()) {
+            sb.append(ch).append('%');
+        }
+        return sb.toString();
+    }
+
+    private static <T> List<T> sameNumber(List<T> rows, Function<T, String> phone, String canonical) {
+        return rows.stream().filter(r -> canonical.equals(PhoneUtils.canonical(phone.apply(r)))).toList();
     }
 
     /** Xodim raqami: faol foydalanuvchi ({@code users.phone}) yoki faol o'qituvchi profili. */

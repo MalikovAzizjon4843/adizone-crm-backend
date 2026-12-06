@@ -134,7 +134,20 @@ public final class CallDtos {
     public record SyncResult(String key, String status, Long callId, String reason, ContactRef contact) {
     }
 
-    public record SyncResponse(int created, int duplicates, int skipped, int rejected, List<SyncResult> results) {
+    /**
+     * Eski maydonlar ({@code created, duplicates, skipped, rejected, results}) — o'zgarmagan. Diagnostika hisoblagichlari:
+     * {@code received} — partiyadagi elementlar; {@code saved} (= created), {@code duplicate} (= duplicates);
+     * SKIPPED sabab bo'yicha — {@code skippedBeforeSyncFrom}, {@code skippedUnknown} (KNOWN_ONLY: UNKNOWN_CONTACT),
+     * {@code skippedExcluded}, {@code skippedOther} (STAFF, NO_NUMBER, TOO_OLD); {@code errors} — REJECTED elementlar
+     * ({@code key} + xato kodi). {@code received = saved + duplicate + skipped + errors.size()}.
+     */
+    public record SyncResponse(int created, int duplicates, int skipped, int rejected, List<SyncResult> results,
+                               int received, int saved, int duplicate, int skippedBeforeSyncFrom, int skippedUnknown,
+                               int skippedExcluded, int skippedOther, List<SyncError> errors) {
+    }
+
+    /** Rad etilgan element: {@code key} (yaroqsiz bo'lsa — kelgani yoki null) va {@code reason} — {@code calls.sync.*}. */
+    public record SyncError(String key, String reason) {
     }
 
     // ── Yozuv ────────────────────────────────────────────────────────────

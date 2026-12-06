@@ -10,6 +10,15 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-06): qo'ng'iroqlar sinxroni diagnostikasi, formatlangan telefonlar moslashuvi
+
+Migratsiya yo'q. Ilova (`ignoreUnknownKeys = true`) yangi maydonlarni e'tiborsiz qoldiradi — ilovani yangilash shart emas.
+
+| Endpoint | Tafsilot |
+|---|---|
+| `POST /api/calls/app/sync` | Javobga **qo'shimcha** maydonlar (eskilari — `created, duplicates, skipped, rejected, results` — o'zgarmagan): `received` (partiyadagi elementlar), `saved` (= `created`), `duplicate` (= `duplicates`), `skippedBeforeSyncFrom`, `skippedUnknown` (KNOWN_ONLY: `UNKNOWN_CONTACT`), `skippedExcluded`, `skippedOther` (`STAFF`, `NO_NUMBER`, `TOO_OLD`), `errors: [{key, reason}]` (REJECTED elementlar, `reason` = `calls.sync.*`). `received = saved + duplicate + skipped + errors.length`. Har sinxronda bitta INFO log: `Qo'ng'iroqlar sinxroni: qurilma #ID (user #ID, MODE) — received=…, saved=…, duplicate=…, skipped=…, rejected=…, sabablar={…} [SABAB ***1234, …]` — telefon raqamidan faqat oxirgi 4 ta (≤ 20 element) |
+| `POST /api/calls/app/sync`, `GET /api/calls/app/lookup` | **Tuzatish (kontakt moslashuvi):** 17.09.2026 dan oldin formatlangan holda saqlangan telefonlar (`+998 90 045 55 17`, `8 (90) 045-5517`) endi topiladi — aniq variantlar (`+998…`, `998…`, 9 xonali) hech narsa topmasa, lid / o'quvchi / ota-ona / `students.parent_phone` bo'yicha zaxira qidiruv (oxirgi 9 raqam, istalgan ajratgich; natija kanonik shakl bilan tekshiriladi — xorijiy o'xshash raqam mos kelmaydi). Avval bunday kontakt KNOWN_ONLY da `UNKNOWN_CONTACT` bo'lib tashlanar, ALL da esa takroriy avto-lid ochilardi. Bir raqamda bir nechta kontakt — xato emas: eng so'nggi ochiq lid → o'quvchi → ota-ona → eng so'nggi (yopiq) lid |
+
 ## Yangilanishlar (2026-11-28, 2-qism): muzlatilgan → qayta qo'shilgan (FROZEN_READD), USE_RESUME
 
 Muammo: o'quvchi muzlatilgan (balans muzlatilgan yozilmada qoladi), keyin "Muzlatishdan chiqarish" (`POST /api/students/{id}/unfreeze`
@@ -105,7 +114,7 @@ majburan o'zi); qarz summasi — faqat SA/A. Qurilmalar ro'yxati / revoke — fa
 | `POST /api/calls/devices/register` `{deviceUid, model, androidVersion, appVersion, fcmToken?}` | SA, A, SH, SM (JWT) | **201** `{deviceId, deviceToken (bir marta!), user, syncFrom, settings}`. Bazada faqat SHA-256. Xodimning boshqa faol qurilmasi va shu telefondagi boshqa hisob revoke |
 | `GET /api/calls/devices` | SA | `[{id, user, deviceUid, model, androidVersion, appVersion, active, createdAt, lastSeenAt, lastSyncAt, revokedAt, permissions, pushRegistered}]` |
 | `DELETE /api/calls/devices/{id}` | SA | Revoke (qator qoladi) — ilova keyingi so'rovda **401** `calls.device.revoked` |
-| `POST /api/calls/app/sync` `{calls: [{key, direction, phone, startedAt, durationSec}]}` | qurilma | ≤ 200; idempotent (`UNIQUE (device_id, device_call_key)`). Har element: `CREATED \| DUPLICATE \| SKIPPED (EXCLUDED, STAFF, NO_NUMBER, TOO_OLD) \| REJECTED`, `callId`, `contact {type, leadId, studentId, parentId, name, autoLeadCreated}`. Notanish raqamdan IN/MISSED → avtomatik lid (mas'ul — egasi, telefon bo'yicha dedupe) |
+| `POST /api/calls/app/sync` `{calls: [{key, direction, phone, startedAt, durationSec}]}` | qurilma | ≤ 200; idempotent (`UNIQUE (device_id, device_call_key)`). Har element: `CREATED \| DUPLICATE \| SKIPPED (EXCLUDED, STAFF, NO_NUMBER, TOO_OLD) \| REJECTED`, `callId`, `contact {type, leadId, studentId, parentId, name, autoLeadCreated}`. Notanish raqamdan IN/MISSED → avtomatik lid (mas'ul — egasi, telefon bo'yicha dedupe). Hisoblagichlar va `errors[]` — 2026-12-06 bo'limi |
 | `POST /api/calls/app/calls/{id}/recording` (multipart `file`, `sha256`, `durationSec?`) | qurilma | ≤ 50 MB audio; SHA-256 tekshiruvi (400 `calls.recording.sha256Mismatch`); takror o'sha hash — 200 `duplicate: true`; boshqa hash — **409** `calls.recording.exists` |
 | `GET /api/calls/app/lookup?phone=` | qurilma | Kiruvchi qo'ng'iroq kartasi: `type` LEAD\|STUDENT\|PARENT\|UNKNOWN, `lead` / `student` (guruhlar, `debtor`, `debtDays`, `debtAmount` — faqat SA/A) / `children`, `lastCall`, `openTask`, `crmPath`; SM uchun boshqa operator lidi — `restricted: true`. Kesh 30 s |
 | `PATCH /api/calls/app/calls/{id}/result` `{resultCode, note?, leadStageId?, nextTask?}` | qurilma | Lid: timeline izohi (`LeadService.addComment`), bosqich (`updateStatus`, V79 qoidalari), vazifa; o'quvchi: `calls.note` + o'quvchi vazifasi. Begona lidda bosqich/vazifa — **403** `calls.result.leadForbidden` |

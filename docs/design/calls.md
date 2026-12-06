@@ -138,7 +138,9 @@ O'zgarish retroaktiv emas: avval saqlangan qo'ng'iroqlar o'chmaydi (kerak bo'lsa
 
 Kanonik raqam bo'yicha (bazadagi `+998…`, `998…`, `9 xonali` yozilishlar ham): **ochiq lid** → **o'quvchi**
 (arxivlanmagan, avval ACTIVE) → **ota-ona** (`parents.phone` yoki `students.parent_phone`) → **yopiq lid** (eng oxirgisi)
-→ UNKNOWN. Xorijiy raqam CRM bilan solishtirilmaydi (UNKNOWN, avtomatik lid yo'q).
+→ UNKNOWN. Xorijiy raqam CRM bilan solishtirilmaydi (UNKNOWN, avtomatik lid yo'q). Aniq variantlar hech narsa topmasa —
+formatlangan eski yozuvlar (`+998 90 045 55 17`) bo'yicha zaxira qidiruv (oxirgi 9 raqam, istalgan ajratgich, kanonik shakl
+bilan tekshiriladi).
 
 ### 4.2 `POST /sync` — qo'ng'iroqlarni yuborish
 
@@ -169,6 +171,7 @@ Kanonik raqam bo'yicha (bazadagi `+998…`, `998…`, `9 xonali` yozilishlar ham
 | `durationSec` | 0–86400; MISSED / REJECTED da server 0 qiladi. Chiquvchi javobsiz — OUT, `durationSec = 0` |
 | Element natijasi | `CREATED` \| `DUPLICATE` \| `SKIPPED` (bazaga yozilmaydi, `reason`) \| `REJECTED` (`reason` = xato kodi). Har element alohida — bittasining xatosi partiyani yiqitmaydi |
 | SKIPPED `reason` | `EXCLUDED` (shaxsiy raqam, §5), `STAFF` (faol xodim / o'qituvchi raqami), `NO_NUMBER` (yashirin raqam), `TOO_OLD` (`syncMaxAgeDays` dan eski), `BEFORE_SYNC_FROM` (qurilma `syncFrom` idan oldin, §3.3), `UNKNOWN_CONTACT` (`KNOWN_ONLY` da CRM'ga mos kelmagan, §3.3) |
+| Hisoblagichlar (2026-12-06) | Yuqoridagilarga qo'shimcha: `received`, `saved` (= created), `duplicate` (= duplicates), `skippedBeforeSyncFrom`, `skippedUnknown`, `skippedExcluded`, `skippedOther` (STAFF, NO_NUMBER, TOO_OLD), `errors: [{key, reason}]` (REJECTED). Server har sinxronda bitta INFO log yozadi (raqamning faqat oxirgi 4 ta) |
 | REJECTED `reason` | `calls.sync.invalidKey`, `calls.sync.invalidDirection`, `calls.sync.invalidStartedAt` (yo'q yoki kelajakda > 10 daq), `calls.sync.invalidDuration` |
 | Avtomatik lid | `app.calls.auto-lead=true` (standart), qurilma `syncMode = ALL` va **UNKNOWN** O'zbekiston raqamidan **IN / MISSED** → lid: ism `Qo'ng'iroq +998…`, manba `PHONE_CALL`, mas'ul va yaratuvchi — qurilma egasi, bosqich `NEW`, izoh "Javobsiz qo'ng'iroq — 21.11.2026 10:15 (avtomatik lid)". Vazifa majburiyligi (V79) — "Yangi lid: bog'lanish" vazifasi egaga. **Dedupe**: shu raqamli istalgan lid bo'lsa — yangisi yaratilmaydi; bir raqam uchun parallel sinxronlar navbatda |
 | Qayta sinxron davri | Ilova oxirgi muvaffaqiyatli `startedAt` ni eslab qoladi va keyingi safar undan (−1 soat) o'qiydi. WorkManager: har 15 daqiqa + qo'ng'iroq tugaganda (PhoneStateListener / CallLog ContentObserver) |

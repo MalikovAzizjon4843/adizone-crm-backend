@@ -147,6 +147,11 @@ public interface StudentRepository extends JpaRepository<Student, Long>, JpaSpec
 
     List<Student> findByParentPhoneInAndStatusNot(java.util.Collection<String> phones, StudentStatus status);
 
+    /** calls: formatlangan ({@code +998 90 ...}) eski yozuvlar — LIKE naqshi, chaqiruvchi kanonik shaklni tekshiradi. */
+    List<Student> findByPhoneLikeAndStatusNot(String pattern, StudentStatus status);
+
+    List<Student> findByParentPhoneLikeAndStatusNot(String pattern, StudentStatus status);
+
     /** Holatlar bo'yicha soni (statistika kartalari) — [status, soni]. */
     @Query(value = "SELECT s.status, COUNT(s) FROM Student s GROUP BY s.status")
     List<Object[]> countGroupedByStatus();

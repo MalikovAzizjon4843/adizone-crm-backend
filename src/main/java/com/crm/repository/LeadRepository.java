@@ -254,4 +254,10 @@ public interface LeadRepository extends JpaRepository<Lead, Long>, JpaSpecificat
 
     /** Telefon variantlari bo'yicha (calls: kontakt moslashuvi) — yangilari oldin. */
     List<Lead> findByPhoneInOrderByCreatedAtDescIdDesc(java.util.Collection<String> phones);
+
+    /**
+     * calls: 17.09.2026 dan oldin formatlangan holda saqlangan telefonlar ({@code +998 90 045 55 17}) — LIKE naqshi
+     * ({@code %9%0%...%7%}), chaqiruvchi kanonik shaklni tekshiradi. Yangilari oldin.
+     */
+    List<Lead> findByPhoneLikeOrderByCreatedAtDescIdDesc(String pattern);
 }
