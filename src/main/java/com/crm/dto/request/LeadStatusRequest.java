@@ -27,4 +27,14 @@ public class LeadStatusRequest {
      */
     @Valid
     private NextTaskRequest nextTask;
+
+    /**
+     * Rad etish sababi (V95, {@code GET /api/leads/reject-reasons}). Yangi bosqich {@code kind = REJECTED} bo'lsa
+     * MAJBURIY (400 {@code lead.rejectReason.required}); nofaol — 400 {@code leadRejectReason.inactive}.
+     * Lid allaqachon REJECTED da bo'lsa — berilsa sabab tuzatiladi. Boshqa bosqichda e'tiborga olinmaydi.
+     */
+    private Long rejectReasonId;
+
+    /** Rad etish izohi; sabab {@code requiresComment} bo'lsa majburiy (400 {@code lead.rejectComment.required}). */
+    private String rejectComment;
 }

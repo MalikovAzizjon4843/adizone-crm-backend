@@ -35,12 +35,16 @@ public class CashTransactionDto {
     private Long examRegistrationId;
     /** REVERSAL → asl yozuv; TRANSFER kirim qatori → chiqim qatori. */
     private Long relatedTxId;
-    /** Faqat CASH_AND_CARD uchun to'ldiriladi. */
+    /** Faqat SPLIT usullarda (CASH_AND_CARD, CASH_AND_TERMINAL) to'ldiriladi: naqd qism. */
     private BigDecimal cashPart;
+    /** Faqat CASH_AND_CARD: karta qismi. */
     private BigDecimal cardPart;
+    /** Faqat CASH_AND_TERMINAL (V96): terminal qismi (bazada {@code card_part} ustunida). */
+    private BigDecimal terminalPart;
     /**
      * Summa to'lov usuli guruhlari bo'yicha ({@link com.crm.entity.enums.PaymentChannel}):
-     * odatda bitta kalit; CASH_AND_CARD — {@code {CASH: cashPart, CARD: cardPart}}.
+     * odatda bitta kalit; CASH_AND_CARD — {@code {CASH: cashPart, CARD: cardPart}},
+     * CASH_AND_TERMINAL — {@code {CASH: cashPart, TERMINAL: terminalPart}}.
      */
     private java.util.Map<String, BigDecimal> channelAmounts;
     private String note;

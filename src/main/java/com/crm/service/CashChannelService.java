@@ -24,7 +24,7 @@ import java.util.Map;
  * <p>Yo'nalish {@code CashRegisterService.direction} bilan bir xil: INCOME → IN, EXPENSE → OUT,
  * TRANSFER kirim qatori ({@code related_tx_id} bor yoki eski nomi "(kirim)") → IN, qolgani OUT;
  * REVERSAL — asl yozuvga teskari, asl topilmasa to'lov/imtihon teskarisi OUT, boshqasi IN.
- * Taqsimot {@link PaymentChannel#split} bilan bir xil: CASH_AND_CARD qismlari CASH/CARD ga,
+ * Taqsimot {@link PaymentChannel#split} bilan bir xil: CASH_AND_CARD qismlari CASH/CARD ga, CASH_AND_TERMINAL — CASH/TERMINAL ga,
  * qismsiz eski yozuv to'liq CASH ga — saqlangan {@code cash_balance/plastic_balance} ham shunday.
  *
  * <p>Ixtiyoriy filtrlar SQL ga faqat berilganda qo'shiladi ({@code :p IS NULL OR …} yo'q —
@@ -125,7 +125,7 @@ public class CashChannelService {
             String kind = r[2] != null ? r[2].toString() : "";
             int dir = ((Number) r[3]).intValue();
             BigDecimal amount = dec(r[4]);
-            Map<PaymentChannel, BigDecimal> parts = method == PaymentMethod.CASH_AND_CARD
+            Map<PaymentChannel, BigDecimal> parts = method != null && method.isSplit()
                 ? PaymentChannel.split(method, amount, dec(r[5]), dec(r[6]))
                 : PaymentChannel.split(method, amount, null, null);
             Map<PaymentChannel, Flow> flows = out.computeIfAbsent(reg, k -> emptyFlows());

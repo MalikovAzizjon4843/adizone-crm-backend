@@ -137,8 +137,24 @@ public class Lead {
     @Column(name = "converted_at")
     private LocalDateTime convertedAt;
 
+    /**
+     * BIRINCHI rad etilish vaqti (director dashboard, write-once — {@code LeadFunnelTracker.onStageEntered}).
+     * Qayta rad etishda o'zgarmaydi; oxirgi rad etish vaqti — {@code lead_status_history.changed_at}.
+     */
     @Column(name = "rejected_at")
     private LocalDateTime rejectedAt;
+
+    /**
+     * Joriy rad etish sababi (V95). Faqat REJECTED bosqichida to'ldiriladi; bosqichdan chiqarilganda tozalanadi —
+     * sabab {@code lead_status_history} da qoladi. FK ON DELETE SET NULL emas: sabab o'chirilmaydi, nofaol qilinadi.
+     */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reject_reason_id", foreignKey = @ForeignKey(name = "fk_leads_reject_reason"))
+    private LeadRejectReason rejectReason;
+
+    /** Rad etish izohi (V95) — sabab {@code requiresComment} bo'lsa majburiy, ≤ 2000 belgi. */
+    @Column(name = "reject_comment", columnDefinition = "TEXT")
+    private String rejectComment;
 
     @Column(name = "created_at")
     private LocalDateTime createdAt;

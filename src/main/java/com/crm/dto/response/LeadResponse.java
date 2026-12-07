@@ -27,6 +27,8 @@ public class LeadResponse {
     private String status;
     /** Joriy tildagi nomi — {@code lead_stages} dan. */
     private String statusLabel;
+    /** Bosqich toifasi (V95): ACTIVE | WON | LOST | OTHER. */
+    private com.crm.entity.enums.StageCategory stageCategory;
     private String source;
     /** Kutilayotgan to'lov summasi. Bosqich talab qilmasa null. */
     private BigDecimal amount;
@@ -58,6 +60,12 @@ public class LeadResponse {
      */
     private boolean taskMissing;
 
+    /** Joriy rad etish sababi (V95) — faqat REJECTED bosqichida. */
+    private Long rejectReasonId;
+    private String rejectReasonName;
+    private String rejectComment;
+    /** Birinchi rad etilish vaqti (write-once, director dashboard). */
+    private LocalDateTime rejectedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

@@ -53,11 +53,14 @@ public class CashTransaction {
     @Column(nullable = false, precision = 15, scale = 2)
     private BigDecimal amount;
 
-    /** Faqat CASH_AND_CARD uchun: summaning naqd qismi. Boshqa usullarda null. */
+    /** Faqat SPLIT usullarda (CASH_AND_CARD, CASH_AND_TERMINAL): summaning naqd qismi. Boshqa usullarda null. */
     @Column(name = "cash_part", precision = 15, scale = 2)
     private BigDecimal cashPart;
 
-    /** Faqat CASH_AND_CARD uchun: summaning karta qismi. Boshqa usullarda null. */
+    /**
+     * Faqat SPLIT usullarda: summaning naqdsiz qismi — CASH_AND_CARD da karta, CASH_AND_TERMINAL da terminal (V96;
+     * kanal usuldan aniqlanadi). Boshqa usullarda null.
+     */
     @Column(name = "card_part", precision = 15, scale = 2)
     private BigDecimal cardPart;
 

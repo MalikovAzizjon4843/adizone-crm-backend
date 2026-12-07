@@ -215,12 +215,18 @@ public class PaymentBookingService {
         }
 
         if (plan.cashAmount().signum() > 0) {
+            BigDecimal nonCashPart = PaymentPlanner.nonCashPart(r, plan.cashMethod());
             CashTransaction cashTx = cashRegisterService.recordIncome(
                 plan.cashRegister().getId(), plan.cashAmount(), plan.cashMethod(), student,
                 "O'quvchi to'lovi", "To'lov #" + payment.getReceiptNumber(), plan.paymentDate(),
-                r.getCashPart(), r.getCardPart(), payment.getId());
+                r.getCashPart(), nonCashPart, payment.getId());
             payment.setCashRegister(cashTx.getCashRegister());
             payment.setCashTransactionId(cashTx.getId());
+            if (plan.cashMethod() == com.crm.entity.enums.PaymentMethod.CASH_AND_TERMINAL) {
+                // V96: chek uchun qismlar to'lovning o'zida (kassa yozuvi bilan aynan bir xil)
+                payment.setSplitCashPart(cashTx.getCashPart());
+                payment.setSplitTerminalPart(cashTx.getCardPart());
+            }
             incomeRepository.save(Income.builder()
                 .category(IncomeCategory.STUDENT_PAYMENT)
                 .amount(plan.cashAmount())
@@ -417,7 +423,9 @@ public class PaymentBookingService {
             String.valueOf(r.getPaymentDate()), String.valueOf(r.getPaymentMethod()),
             String.valueOf(r.getPaymentMethodForCash()), plain(r.getCashPart()), plain(r.getCardPart()),
             String.valueOf(r.getCashRegisterId()), String.valueOf(r.getApplyBonuses()),
-            String.valueOf(r.getDescription()), String.valueOf(r.getNotes()), String.valueOf(r.getDiscountReason()));
+            String.valueOf(r.getDescription()), String.valueOf(r.getNotes()), String.valueOf(r.getDiscountReason()))
+            // V96: faqat yuborilganda — eski so'rovlarning saqlangan barmoq izi o'zgarmasin
+            + (r.getTerminalPart() != null ? "|terminal=" + plain(r.getTerminalPart()) : "");
         try {
             byte[] d = MessageDigest.getInstance("SHA-256").digest(raw.getBytes(StandardCharsets.UTF_8));
             return HexFormat.of().formatHex(d);

@@ -10,6 +10,79 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-07, 3-qism): "Naqd + terminal" — bitta to'lov ikki usulda (V96)
+
+Misol: 700 000 = 400 000 naqd + 300 000 terminal. Migratsiya: `db/migration/V96__payment_cash_terminal_split.sql` (qo'lda, idempotent).
+
+- **Yangi usul** `PaymentMethod.CASH_AND_TERMINAL`, UI nomi **"Naqd + terminal"**, icon `💵🖥️`, kassa chelagi `SPLIT` (`entity/enums/PaymentMethod.java:31`). `GET /api/enums/payment-methods` ro'yxatida avtomatik chiqadi. Mavjud usullar (CASH_AND_CARD ham) va eski yozuvlar o'zgarmaydi.
+- **`POST /api/payments`** (`PaymentRequest`): `paymentMethod: "CASH_AND_TERMINAL"`, `cashPart` (naqd) + **`terminalPart`** (yangi maydon; yuborilmasa `cardPart` terminal qismi sifatida olinadi). Qoidalar (`billing/PaymentPlanner.java:246`):
+  - ikkala qism ham **> 0**, aks holda 400 `payment.split.partPositive` (0 yoki manfiy qism, qism yuborilmagan). Bitta usulga to'liq to'lansa — oddiy `CASH` yoki `TERMINAL` tanlanadi;
+  - `cashPart + terminalPart` = kassaga tushadigan summa (`amount − discountAmount`), aks holda 400 `payment.split.terminalMismatch` (args: naqd, terminal, summa);
+  - butun so'm (`money.wholeSumRequired`). Idempotency barmoq izida `terminalPart` faqat yuborilganda hisobga olinadi (eski kalitlar buzilmaydi).
+- **Saqlash:** `payments.split_cash_part`, `payments.split_terminal_part` (faqat shu usulda; `ck_payments_split_parts`: ikkalasi NULL yoki ikkalasi > 0 va yig'indisi = `cash_amount`). Kassa yozuvi — mavjud `cash_transactions.cash_part` + `card_part`: SPLIT usulda `card_part` = naqdsiz qism (CASH_AND_CARD da karta, CASH_AND_TERMINAL da terminal). `ck_cash_transactions_cash_terminal`: bu usulda ikkala qism > 0 va yig'indisi = `amount`.
+- **`PaymentResponse`** (create, cancel, `GET /api/payments`, `/api/payments/student/{id}`) — yangi maydonlar: `paymentMethodLabel`, `splitCashPart`, `splitTerminalPart`, **`parts: [{method, label, amount}]`** — chek (80/58 mm) uchun: bo'lingan to'lovda `[{CASH,"Naqd",400000},{TERMINAL,"Terminal",300000}]`, jami = `cashAmount`; bo'linmagan to'lovda `[]` (`service/PaymentService.java:398`). Frontend chekda har qismni alohida qatorda, keyin jamini chiqaradi.
+- **Kassa:** naqd qism — `cash_balance` (naqd chelak), terminal qism — `plastic_balance` (`CashRegisterService.bucketAmounts`, mavjud SPLIT qoidasi). Kanallar (`PaymentChannel.split`): naqd → `CASH`, terminal → `TERMINAL` (`entity/enums/PaymentChannel.java:78`). `GET /api/cash-registers/{id}/balance` / `by-method` / `transactions?channel=` — yozuv CASH va TERMINAL filtrlarida ko'rinadi, CARD da emas. `CashTransactionDto` — yangi `terminalPart` (CASH_AND_TERMINAL da `cardPart = null`), `channelAmounts = {CASH, TERMINAL}`. `TERMINAL` kanali `methods` ro'yxatida endi `CASH_AND_TERMINAL` ham bor.
+- **Kassaga qo'lda kirim / chiqim / o'tkazma** (`IncomeCreateDto`, `ExpenseCreateDto`, `TransferDto` va h.k.): usul qabul qilinadi, terminal qismi **`cardPart`** maydonida; 0 qism — 400 (`IllegalArgumentException`, "noldan katta").
+- **Kunlik topshirish** (`CashHandoverService.methodParts`, `:371`): qatorlar aniq usul bo'yicha — `CASH` (naqd qism) va `TERMINAL` (terminal qism); `CASH_AND_TERMINAL` qatori yo'q, `actuals` da bu usul — 400 `cash.handover.actualMethodInvalid`.
+- **Moliya hisoboti** (`GET /api/finance/report` → `incomeByMethod` / `cashFlowByMethod`): qismlar CASH va TERMINAL ga. Analitika (`incomeByMethod`, `AnalyticsOverviewService`): to'lov qismlari `CASH` va `TERMINAL` kalitlariga.
+- **Bekor qilish** (`POST /api/payments/{id}/cancel`, faqat SA): bitta REVERSAL kassa yozuvi ikkala qismni birga teskari yozadi (naqd va plastik chelak, CASH va TERMINAL kanali, topshirishda `expectedOut`). To'lov qismlari (`parts`) bekor qilingan chekda ham qoladi.
+- **Tahrirlash:** to'lovni tahrirlash endpointi hali ham yo'q (`PUT/PATCH /api/payments/**` — 403 `payment.edit.superAdminOnly`). Tuzatish = SA bekor qilish + qismlar bilan yangi to'lov.
+
+## Yangilanishlar (2026-12-07, 2-qism): bosqich toifasi, rad etish sabablari, kengaytirilgan lid filtri (V95)
+
+Migratsiya: **`V95__lead_stage_category_reject_reasons.sql`** (V94 dan keyin, jar dan oldin, qo'lda; idempotent).
+`lead_stages.category`, `lead_reject_reasons` (+6 boshlang'ich sabab — faqat bo'sh jadvalga), `leads.reject_reason_id`,
+`leads.reject_comment`, `lead_status_history.reject_reason_id / reject_comment`, indekslar `idx_leads_reject_reason`
+(qisman), `idx_leads_created_by`. `leads.rejected_at` V53 dan bor va **o'zgarmagan** (birinchi rad etilish, write-once —
+direktor dashboardi). Yangi sozlama: `app.lead-reject-reasons.seed` (standart `true`, faqat bo'sh jadvalni to'ldiradi).
+Testlar: `security/LeadRejectReasonTest`, `security/LeadExtendedFilterTest`, `calls/CallResultRejectReasonTest`.
+
+**Bosqich toifasi** (`entity/enums/StageCategory.java`): `ACTIVE | WON | LOST | OTHER`. `kind = CONVERTED` → doim `WON`,
+`kind = REJECTED` → doim `LOST`, `LOST` faqat REJECTED da (servis + `ck_lead_stages_category_kind`). Boshlang'ich tasnif:
+`ONLINE_PAID`, `OFFLINE_PAID` (va `requires_amount` bosqichlar), `CONVERTED_ONLINE/OFFLINE` — WON; `REJECTED` — LOST;
+"Vakansiya" (kod `VACANCY`/`VAKANS*` yoki nomida) — OTHER; qolganlari — ACTIVE.
+
+| Endpoint | Rollar | O'zgarish |
+|---|---|---|
+| `GET /api/enums/lead-stage-categories` | barcha xodimlar | **YANGI.** `[{value, label, color, sortOrder}]` — label joriy tilda (`Accept-Language`), color — `LEAD_STATUS_COLOR` palitrasi (ACTIVE `info`, WON `success`, LOST `danger`, OTHER `secondary`) |
+| `GET /api/lead-stages`, `GET /api/calls/app/lead-stages` | — | Javobda yangi **`category`** |
+| `POST /api/lead-stages`, `PUT /api/lead-stages/{id}` | SA, A | Tanada ixtiyoriy **`category`** (null — yaratishda ACTIVE, tahrirda o'zgarmaydi). Turga mos kelmasa — **400** `leadStage.category.invalid` |
+| `GET /api/leads/reject-reasons` | SA, A, SH, SM | **YANGI.** Faol sabablar `[{id, name, requiresComment, sortOrder, isActive, createdAt}]` (`sortOrder, id` tartibida). `?all=true` — nofaollari bilan, faqat SA/A (boshqa rol — **403** `leadRejectReason.allForbidden`) |
+| `POST /api/leads/reject-reasons` | SA, A | **YANGI.** `{name, requiresComment?, sortOrder?, isActive?}` → 201. `name` 1–150, registrsiz noyob (**400** `leadRejectReason.name.required` / `.tooLong` / `.duplicate`); `sortOrder` ≥ 0 (`leadRejectReason.sortOrder.invalid`), berilmasa — oxiriga |
+| `PATCH /api/leads/reject-reasons/{id}` | SA, A | **YANGI.** Qisman (berilmagan maydon o'zgarmaydi). `isActive: false` — "o'chirish". **Haqiqiy DELETE yo'q** (sabab tarixda FK bilan qoladi) |
+| `PATCH /api/leads/{id}/status` (karta, kanban drag) | SA, A, SH, SM | Tanada yangi **`rejectReasonId`, `rejectComment`**. Yangi bosqich `kind = REJECTED` va lid unga **kirayotgan** bo'lsa: sabab majburiy (**400** `lead.rejectReason.required`); noma'lum — **400** `leadRejectReason.notFound`; nofaol — **400** `leadRejectReason.inactive`; sabab `requiresComment` va izoh bo'sh — **400** `lead.rejectComment.required`; izoh > 2000 — **400** `lead.rejectComment.tooLong`. Xatoda lid tegilmaydi. Lid allaqachon REJECTED da — sabab talab qilinmaydi, berilsa tuzatiladi (tarix qatorisiz). REJECTED dan chiqarilganda lidning sababi/izohi tozalanadi — `lead_status_history` da qoladi |
+| `POST /api/leads` (kanban tez qo'shish) | SA, A, SH, SM | Yangi `rejectReasonId`, `rejectComment`: `status` rad etish bosqichi bo'lsa — yuqoridagi qoidalar |
+| `POST /api/leads/bulk-status` | SA, A, SH, SM | **YANGI.** `{leadIds: [1–200], status, amount?, rejectReasonId?, rejectComment?}`. So'rov darajasida 400 (hech bir lid tegilmaydi): hajm (`lead.bulkStatus.size`), noma'lum/nofaol bosqich, konvert bosqichi (`lead.status.convertedManually` matni), rad etish sababi qoidalari. Har lid **alohida tranzaksiyada** aynan `PATCH /status` mantig'i bilan (summa, vazifa majburiyligi, yopilganda vazifalar bekor, tarix, STATUS_CHANGE audit). Allaqachon shu bosqichda — `skipped`. SM — faqat o'z lidlari, begonasi `failed: lead.notFound`. Javob: `{requested, updated, skipped, failed: [{leadId, reason}]}` |
+| `PATCH /api/calls/app/calls/{id}/result` | qurilma | Tanada yangi **ixtiyoriy** `rejectReasonId`, `rejectComment` — eski ilova versiyalari sababsiz rad etadi (sabab `null`). Berilsa: nofaol — 400 `leadRejectReason.inactive`; `requiresComment` — `rejectComment`, bo'lmasa qo'ng'iroq `note` i izoh bo'ladi, ikkalasi ham bo'sh — 400 `lead.rejectComment.required` |
+| `GET /api/calls/app/lead-reject-reasons` | qurilma | **YANGI.** Faol sabablar (`GET /api/leads/reject-reasons` shakli) |
+| `LeadResponse` (ro'yxat, karta, status/yaratish javoblari) | — | Yangi: `stageCategory`, `rejectReasonId`, `rejectReasonName`, `rejectComment`, `rejectedAt` (birinchi rad etilish) |
+| `GET /api/leads/{id}/history` | — | Har yozuvda yangi `rejectReasonId`, `rejectReasonName`, `rejectComment` (REJECTED ga o'tishda; nofaol sabab ham nomi bilan) |
+| `GET /api/leads/{id}/timeline` | — | `STAGE_CHANGED` payload'ida yangi `rejectReasonId`, `rejectReasonName`, `rejectComment` |
+| `GET /api/leads/kanban-stats` | — | Ustunda yangi `category` |
+| `GET /api/leads/export` | — | Yangi oxirgi ustun **"Rad etish sababi"** (`sabab — izoh`) |
+
+**Kengaytirilgan filtr** — `GET /api/leads`, `GET /api/leads/kanban-stats`, `GET /api/leads/export` uchun **bir xil**
+obyekt (`dto/request/LeadFilter.java` → `service/LeadFilterSpecBuilder.java`), doira (`LeadScope`) har doim ustidan.
+Ko'p qiymatlilar takrorlanuvchi parametr (`?stages=NEW&stages=CONTACTED`), vergul ham bo'ladi. Bitta parametr ichida — YOKI,
+turli parametrlar — VA. Noto'g'ri qiymat — **400** `lead.filter.invalid` (`{0}` — parametr, `{1}` — qiymat); sana formati
+xatosi — avvalgi xabar.
+
+| Parametr | Ma'nosi |
+|---|---|
+| `stages[]` | Bosqich kodlari (registrsiz). **Kanbanda faqat shu ustunlar** qaytadi (voronka tartibida) |
+| `categories[]` | `ACTIVE / WON / LOST / OTHER`. Kanbanda ham ustunlarni toraytiradi. `stages`/`stageId` bilan — kesishma |
+| `sources[]` | Manba kodlari (registrsiz) |
+| `assignees[]` | Mas'ul id lari va/yoki `unassigned`. Doira bilan **kesishadi** (SM begona xodimni tanlasa — bo'sh) |
+| `createdBy[]` | Yaratgan xodim id lari |
+| `createdFrom`, `createdTo` | `yyyy-MM-dd`, ikkala chet kiradi |
+| `tasks` | Faqat **OCHIQ** vazifalar: `ANY` (bor), `NONE` (yo'q), `OVERDUE` (muddati o'tgan), `TODAY` (hozirdan bugun oxirigacha, o'tganlar kirmaydi), `TOMORROW`, `THIS_WEEK` (hozirdan joriy hafta Du–Ya oxirigacha). Lidda shartga mos kamida bitta ochiq vazifa bo'lsa — mos |
+| `amountMin`, `amountMax` | Summa (ikkala chet kiradi); berilsa summasiz lidlar chiqmaydi |
+| `phone` | Qism; faqat raqamlar solishtiriladi (`+998 90 111-22-33` ham topiladi), lid yoki ota-ona telefoni |
+| `name` | Ism qismi, registrsiz (`%`/`_` qochiriladi) |
+| `format[]` | `ONLINE / OFFLINE …` va/yoki `none` (aniqlanmagan, `null`) |
+| `rejectReasons[]` | Sabab id lari va/yoki `none` (sababsiz). Faqat rad etish bosqichidagi lidlar |
+| eski: `status`, `search`, `assignedUserId`, `unassigned`, `fromDate`, `toDate`, `source`, `stageId`, eksportda `operatorId` | **O'zgarishsiz** ishlaydi (SM da `assignedUserId`/`operatorId` tashlanadi, `unassigned` faqat sozlama bilan). Yangilari bilan — VA. `kanban-stats` va `export` endi barcha parametrlarni qabul qiladi |
+
 ## Yangilanishlar (2026-12-07): sotuvchi faqat o'z lidlarini ko'radi, kursorli lid "Lenta"si, o'quvchi bo'lgan sana
 
 Migratsiya **yo'q** (`studentSince` hisoblanadi, saqlanmaydi). Yangi sozlama: **`app.leads.sales-see-unassigned`**

@@ -360,18 +360,21 @@ public class CashHandoverService {
         return new Snapshot(txs, lines, expected, maxId, hash);
     }
 
-    /** Yozuv summasi aniq usullar bo'yicha: CASH_AND_CARD — CASH + CARD, eski BANK — TERMINAL, usulsiz — CASH. */
+    /**
+     * Yozuv summasi aniq usullar bo'yicha: CASH_AND_CARD — CASH + CARD, CASH_AND_TERMINAL — CASH + TERMINAL (V96),
+     * eski BANK — TERMINAL, usulsiz — CASH. Qismsiz eski SPLIT yozuvi — to'liq CASH.
+     */
     private static Map<PaymentMethod, BigDecimal> methodParts(CashTransaction t) {
         Map<PaymentMethod, BigDecimal> out = new EnumMap<>(PaymentMethod.class);
         PaymentMethod m = t.getPaymentMethod();
         BigDecimal amount = nz(t.getAmount());
-        if (m == PaymentMethod.CASH_AND_CARD) {
+        if (m != null && m.isSplit()) {
             if (t.getCashPart() != null && t.getCardPart() != null) {
                 if (t.getCashPart().signum() != 0) {
                     out.put(PaymentMethod.CASH, t.getCashPart());
                 }
                 if (t.getCardPart().signum() != 0) {
-                    out.put(PaymentMethod.CARD, t.getCardPart());
+                    out.put(m.splitNonCashMethod(), t.getCardPart());
                 }
                 return out;
             }
@@ -441,7 +444,7 @@ public class CashHandoverService {
         }
         raw.forEach((k, v) -> {
             PaymentMethod m = PaymentMethod.parseOrNull(k);
-            if (m == null || m == PaymentMethod.CASH_AND_CARD || m == PaymentMethod.BANK) {
+            if (m == null || m.isSplit() || m == PaymentMethod.BANK) {
                 throw CodedException.badRequest("cash.handover.actualMethodInvalid", k);
             }
             if (v == null || v.signum() < 0) {

@@ -53,6 +53,15 @@ public class LeadStatusHistory {
     @Column(columnDefinition = "TEXT")
     private String note;
 
+    /** REJECTED ga o'tishdagi sabab (V95). Bosqichdan chiqarilgandan keyin ham shu yerda qoladi. */
+    @ManyToOne(fetch = FetchType.LAZY)
+    @JoinColumn(name = "reject_reason_id", foreignKey = @ForeignKey(name = "fk_lead_status_history_reject_reason"))
+    private LeadRejectReason rejectReason;
+
+    /** REJECTED ga o'tishdagi izoh (V95). */
+    @Column(name = "reject_comment", columnDefinition = "TEXT")
+    private String rejectComment;
+
     @PrePersist
     protected void onCreate() {
         if (changedAt == null) {

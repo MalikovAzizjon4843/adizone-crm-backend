@@ -21,7 +21,7 @@ public class CashChannelSummaryDto {
     /** CASH | CARD | TERMINAL | ONLINE | OTHER; jami qatorda null. */
     private String channel;
     private String label;
-    /** Shu guruhga kiruvchi {@code PaymentMethod} lar (CASH_AND_CARD — CASH va CARD da). */
+    /** Shu guruhga kiruvchi {@code PaymentMethod} lar (CASH_AND_CARD — CASH va CARD da, CASH_AND_TERMINAL — CASH va TERMINAL da). */
     private List<String> methods;
     private BigDecimal income;
     /** Bekor qilingan kirimlar (REVERSAL, OUT). */

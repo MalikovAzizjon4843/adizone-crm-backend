@@ -85,7 +85,8 @@ public class PaymentPlanner {
             throw CodedException.badRequest("payment.amount.positive");
         }
         if (!Money.isWhole(amount) || !Money.isWhole(discount)
-                || !Money.isWhole(r.getCashPart()) || !Money.isWhole(r.getCardPart())) {
+                || !Money.isWhole(r.getCashPart()) || !Money.isWhole(r.getCardPart())
+                || !Money.isWhole(r.getTerminalPart())) {
             throw CodedException.badRequest("money.wholeSumRequired");
         }
         if (discount.signum() < 0 || discount.compareTo(amount) > 0) {
@@ -242,13 +243,36 @@ public class PaymentPlanner {
         if (method.isOnline() && !register.isAcceptOnlinePayment()) {
             throw CodedException.badRequest("payment.cashRegister.onlineNotAccepted");
         }
-        if (method.getCashBucket() == PaymentMethod.CashBucket.SPLIT) {
+        if (method == PaymentMethod.CASH_AND_TERMINAL) {
+            // V96 "Naqd + terminal": ikkala qism ham > 0 (0 bo'lsa oddiy CASH / TERMINAL), yig'indi = kassaga tushadigan
+            BigDecimal cashPart = r.getCashPart();
+            BigDecimal terminalPart = nonCashPart(r, method);
+            if (cashPart == null || terminalPart == null || cashPart.signum() <= 0 || terminalPart.signum() <= 0) {
+                throw CodedException.badRequest("payment.split.partPositive");
+            }
+            if (cashPart.add(terminalPart).compareTo(cash) != 0) {
+                throw CodedException.badRequest("payment.split.terminalMismatch",
+                    Money.normalize(cashPart).toPlainString(), Money.normalize(terminalPart).toPlainString(),
+                    Money.normalize(cash).toPlainString());
+            }
+        } else if (method.getCashBucket() == PaymentMethod.CashBucket.SPLIT) {
             BigDecimal parts = Money.nz(r.getCashPart()).add(Money.nz(r.getCardPart()));
             if (r.getCashPart() == null || r.getCardPart() == null || parts.compareTo(cash) != 0) {
                 throw CodedException.badRequest("payment.split.mismatch");
             }
         }
         return register;
+    }
+
+    /**
+     * Kassa yozuvining naqdsiz qismi ({@code cash_transactions.card_part}): CASH_AND_TERMINAL — {@code terminalPart}
+     * (yuborilmasa {@code cardPart}), boshqa SPLIT usulda — {@code cardPart}.
+     */
+    public static BigDecimal nonCashPart(PaymentRequest r, PaymentMethod cashMethod) {
+        if (cashMethod == PaymentMethod.CASH_AND_TERMINAL && r.getTerminalPart() != null) {
+            return r.getTerminalPart();
+        }
+        return r.getCardPart();
     }
 
     static PaymentMethod resolveCashMethod(PaymentRequest r) {

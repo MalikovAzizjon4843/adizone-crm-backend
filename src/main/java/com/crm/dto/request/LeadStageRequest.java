@@ -48,6 +48,12 @@ public class LeadStageRequest {
 
     private Boolean isActive;
 
+    /**
+     * Toifa (V95): ACTIVE | WON | OTHER (LOST faqat rad etish bosqichida — u o'zgarmaydi). Null — yaratishda ACTIVE,
+     * tahrirda o'zgarmaydi. CONVERTED/REJECTED bosqichida boshqa qiymat — 400 {@code leadStage.category.invalid}.
+     */
+    private com.crm.entity.enums.StageCategory category;
+
     /** Direktor dashboardi voronka qadami (NONE / CONTACTED / VISITED); null — o'zgarmaydi. */
     private com.crm.entity.enums.FunnelStep funnelStep;
 }

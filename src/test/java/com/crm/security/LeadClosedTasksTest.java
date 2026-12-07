@@ -30,6 +30,7 @@ class LeadClosedTasksTest extends Phase5ItBase {
 
     @Autowired LeadRepository leadRepository;
     @Autowired TaskRepository taskRepository;
+    @Autowired com.crm.repository.LeadRejectReasonRepository rejectReasonRepository;
 
     private User head;
     private User manager;
@@ -69,7 +70,14 @@ class LeadClosedTasksTest extends Phase5ItBase {
 
     private ResultActions moveTo(Long leadId, String status) throws Exception {
         return mvc.perform(patch("/api/leads/" + leadId + "/status").with(as(head))
-            .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + status + "\"}"));
+            .contentType(MediaType.APPLICATION_JSON).content("{\"status\":\"" + status + "\""
+                + ("REJECTED".equals(status) ? ",\"rejectReasonId\":" + rejectReasonId() : "") + "}"));
+    }
+
+    /** V95: CRM da REJECTED ga o'tishda sabab majburiy — izohsiz faol sabab. */
+    private Long rejectReasonId() {
+        return rejectReasonRepository.findByIsActiveTrueOrderBySortOrderAscIdAsc().stream()
+            .filter(r -> !Boolean.TRUE.equals(r.getRequiresComment())).findFirst().orElseThrow().getId();
     }
 
     private String lastLeadStatusAuditDetails(Long leadId) throws InterruptedException {
@@ -140,7 +148,7 @@ class LeadClosedTasksTest extends Phase5ItBase {
 
         mvc.perform(patch("/api/leads/" + leadId + "/status").with(as(head))
                 .contentType(MediaType.APPLICATION_JSON)
-                .content("{\"status\":\"REJECTED\",\"nextTask\":{\"title\":\"3 oydan keyin qayta qo'ng'iroq\","
+                .content("{\"status\":\"REJECTED\",\"rejectReasonId\":" + rejectReasonId() + ",\"nextTask\":{\"title\":\"3 oydan keyin qayta qo'ng'iroq\","
                     + "\"dueAt\":\"" + due + "\",\"assigneeId\":" + manager.getId() + "}}"))
             .andExpect(status().isOk());
 

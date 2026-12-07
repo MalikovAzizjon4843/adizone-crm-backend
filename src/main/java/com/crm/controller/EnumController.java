@@ -5,6 +5,7 @@ import com.crm.dto.response.ApiResponse;
 import com.crm.dto.response.EnumOptionDto;
 import com.crm.entity.enums.ExitReasonCode;
 import com.crm.entity.enums.PaymentMethod;
+import com.crm.entity.enums.StageCategory;
 import com.crm.entity.enums.TaskStatus;
 import com.crm.entity.enums.TaskType;
 import com.crm.util.SourceCatalog;
@@ -93,6 +94,25 @@ public class EnumController {
                 .icon(SourceCatalog.icon(s))
                 .build())
             .toList();
+    }
+
+    /**
+     * Lid bosqichi toifalari (V95): ACTIVE, WON, LOST, OTHER — nomi joriy tilda, {@code color} (frontend
+     * {@code LEAD_STATUS_COLOR} palitrasi) va {@code sortOrder} bilan. Har bosqichning toifasi —
+     * {@code GET /api/lead-stages} dagi {@code category}.
+     */
+    @GetMapping(value = "/lead-stage-categories")
+    public ResponseEntity<ApiResponse<List<EnumOptionDto>>> getLeadStageCategories() {
+        List<EnumOptionDto> options = Arrays.stream(StageCategory.values())
+            .sorted(java.util.Comparator.comparingInt(StageCategory::getSortOrder))
+            .map(c -> EnumOptionDto.builder()
+                .value(c.name())
+                .label(messages.getOrDefault(c.messageKey(), c.name()))
+                .color(c.getColor())
+                .sortOrder(c.getSortOrder())
+                .build())
+            .toList();
+        return ResponseEntity.ok(ApiResponse.success(options));
     }
 
     @GetMapping("/task-statuses")

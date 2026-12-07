@@ -13,6 +13,7 @@ import com.crm.repository.LeadStageRepository;
 import com.crm.repository.PhoneCallRepository;
 import com.crm.repository.TaskRepository;
 import com.crm.service.LeadAccessService;
+import com.crm.service.LeadRejectInput;
 import com.crm.service.LeadService;
 import com.crm.service.TaskService;
 import lombok.RequiredArgsConstructor;
@@ -102,7 +103,13 @@ public class CallResultService {
                     .orElseThrow(() -> CodedException.badRequest("calls.result.stageInvalid"));
                 Lead lead = leadRepository.findById(call.getLeadId()).orElseThrow();
                 String old = lead.getStatus();
-                leadService.updateStatus(call.getLeadId(), stage.getCode(), null, next != null ? nextTaskWithOwner(next, principal.userId()) : null);
+                // V95: sabab ixtiyoriy (eski ilova versiyalari yubormaydi); sabab bor-u izoh yo'q — qo'ng'iroq izohi
+                String rejectComment = CallDeviceService.trimToNull(request.rejectComment());
+                leadService.updateStatus(call.getLeadId(), stage.getCode(), null,
+                    next != null ? nextTaskWithOwner(next, principal.userId()) : null,
+                    LeadRejectInput.of(request.rejectReasonId(),
+                        rejectComment != null || request.rejectReasonId() == null ? rejectComment : note),
+                    false);
                 stageChanged = !stage.getCode().equals(old);
                 if (next != null) {
                     taskId = newestOpenLeadTask(call.getLeadId());

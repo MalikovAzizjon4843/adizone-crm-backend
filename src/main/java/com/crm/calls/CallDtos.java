@@ -243,7 +243,13 @@ public final class CallDtos {
      * {@code resultCode}: TALKED | NO_ANSWER | CALLBACK | THINKING | TRIAL_BOOKED | REJECTED | OTHER (majburiy).
      * {@code leadStageId} — faqat lid qo'ng'irog'ida; {@code nextTask} — lid / o'quvchi / bog'lanmagan vazifa.
      */
-    public record ResultRequest(String resultCode, String note, Long leadStageId, NextTask nextTask) {
+    /**
+     * {@code rejectReasonId} / {@code rejectComment} (V95) — IXTIYORIY: eski ilova versiyalari yubormaydi va
+     * rad etish bosqichiga sababsiz o'tadi. Berilsa CRM qoidalari bilan tekshiriladi (nofaol — 400,
+     * {@code requiresComment} — izoh yoki {@code note} majburiy).
+     */
+    public record ResultRequest(String resultCode, String note, Long leadStageId, NextTask nextTask,
+                                Long rejectReasonId, String rejectComment) {
     }
 
     public record ResultResponse(CallItem call, boolean timelineWritten, boolean stageChanged, Long taskId) {

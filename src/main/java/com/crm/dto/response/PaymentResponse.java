@@ -34,6 +34,17 @@ public class PaymentResponse {
     private String formattedAmount;
     private LocalDate paymentDate;
     private PaymentMethod paymentMethod;
+    /** UI nomi ("Naqd + terminal"). */
+    private String paymentMethodLabel;
+    /** V96 "Naqd + terminal": naqd qism; boshqa to'lovlarda null. */
+    private BigDecimal splitCashPart;
+    /** V96 "Naqd + terminal": terminal qism; boshqa to'lovlarda null. */
+    private BigDecimal splitTerminalPart;
+    /**
+     * Chek qatorlari (V96): bo'lingan to'lovda har qism alohida (CASH, TERMINAL), jami = {@code cashAmount};
+     * bo'linmagan to'lovda bo'sh ro'yxat.
+     */
+    private java.util.List<PaymentPartDto> parts;
     private PaymentStatus status;
     private LocalDate periodFrom;
     private LocalDate periodTo;

@@ -21,6 +21,10 @@ public class LeadStatusHistoryResponse {
     private String changedByName;
     private LocalDateTime changedAt;
     private String note;
+    /** REJECTED ga o'tishdagi sabab (V95); boshqa o'tishlarda null. Nofaol sabab ham nomi bilan ko'rinadi. */
+    private Long rejectReasonId;
+    private String rejectReasonName;
+    private String rejectComment;
     /** Oldingi bosqichda necha kun turgani. Birinchi yozuvda null. */
     private Long daysInPreviousStatus;
 }

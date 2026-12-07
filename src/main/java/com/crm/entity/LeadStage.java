@@ -100,6 +100,17 @@ public class LeadStage extends BaseEntity {
     @Builder.Default
     private Boolean requiresTask = false;
 
+    /**
+     * Toifa (V95): ACTIVE | WON | LOST | OTHER. CONVERTED → WON, REJECTED → LOST majburiy, LOST faqat REJECTED
+     * ({@link com.crm.entity.enums.StageCategory#allowedFor}). {@code @ColumnDefault} — {@code ddl-auto: update}
+     * ustunni migratsiyadan oldin qo'shsa ham to'la jadvalga NOT NULL bilan qo'shilsin.
+     */
+    @Enumerated(value = EnumType.STRING)
+    @Column(name = "category", nullable = false, length = 20)
+    @ColumnDefault(value = "'ACTIVE'")
+    @Builder.Default
+    private com.crm.entity.enums.StageCategory category = com.crm.entity.enums.StageCategory.ACTIVE;
+
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private Boolean isActive = true;
@@ -126,6 +137,10 @@ public class LeadStage extends BaseEntity {
         }
         if (funnelStep == null) {
             funnelStep = com.crm.entity.enums.FunnelStep.NONE;
+        }
+        // Builder standarti ACTIVE — tizim turida (CONVERTED/REJECTED) noto'g'ri toifa bazaga tushmasin
+        if (category == null || !category.allowedFor(kind)) {
+            category = com.crm.entity.enums.StageCategory.defaultFor(kind);
         }
     }
 }

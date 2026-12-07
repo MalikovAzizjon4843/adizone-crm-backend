@@ -240,6 +240,10 @@ public class LeadFeedService {
             p.put("to", row.getToStatus());
             p.put("toLabel", row.getToStatusLabel());
             p.put("note", row.getNote());
+            // V95: REJECTED ga o'tishdagi sabab — lid keyin boshqa bosqichga o'tsa ham shu yozuvda qoladi
+            p.put("rejectReasonId", row.getRejectReasonId());
+            p.put("rejectReasonName", row.getRejectReasonName());
+            p.put("rejectComment", row.getRejectComment());
             p.put("daysInPrevious", row.getDaysInPreviousStatus());
             Draft d = new Draft("status:" + row.getId(), TYPE_STAGE_CHANGED, row.getChangedAt(), row.getChangedById(), p);
             d.actorName = row.getChangedByName();

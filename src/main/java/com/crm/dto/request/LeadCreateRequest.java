@@ -36,6 +36,12 @@ public class LeadCreateRequest {
     /** Berilmasa NEW. */
     private String status;
 
+    /** {@code status} rad etish bosqichi bo'lsa MAJBURIY (V95) — {@link LeadStatusRequest#getRejectReasonId}. */
+    private Long rejectReasonId;
+
+    /** Rad etish izohi — sabab {@code requiresComment} bo'lsa majburiy. */
+    private String rejectComment;
+
     /**
      * Operator. Berilmasa: SALES_MANAGER o'ziga oladi, ADMIN/SUPER_ADMIN da
      * null qoladi (lid "Biriktirilmagan" ustuniga tushadi).

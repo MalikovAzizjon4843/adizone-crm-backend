@@ -17,4 +17,10 @@ public class EnumOptionDto {
     /** Chiqish sabablari: TRANSFERRED — "Guruhga ko'chirish" ishlatilsin (frontend maslahati). Boshqalarda yo'q. */
     @com.fasterxml.jackson.annotation.JsonInclude(value = com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     private Boolean transferHint;
+    /** Lid bosqichi toifalari: frontend palitrasidagi rang (secondary | info | warning | success | danger). */
+    @com.fasterxml.jackson.annotation.JsonInclude(value = com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private String color;
+    /** Lid bosqichi toifalari: ko'rsatish tartibi. */
+    @com.fasterxml.jackson.annotation.JsonInclude(value = com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
+    private Integer sortOrder;
 }

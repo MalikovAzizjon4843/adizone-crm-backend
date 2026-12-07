@@ -17,6 +17,7 @@ import com.crm.dto.response.FinanceReportResponse;
 import com.crm.entity.Group;
 import com.crm.entity.StudentGroup;
 import com.crm.entity.enums.GroupStatus;
+import com.crm.entity.enums.PaymentMethod;
 import com.crm.entity.enums.PaymentStatus;
 import com.crm.entity.enums.PayrollStatus;
 import com.crm.exception.CodedException;
@@ -164,14 +165,27 @@ public class AnalyticsOverviewService {
 
         // Qatorlar — jami bilan bir xil manba, bucket bo'yicha
         for (Object[] row : queries.em().createQuery("""
-                SELECT p.paymentDate, p.paymentMethod, COALESCE(SUM(COALESCE(p.cashAmount, p.amount)), 0) FROM Payment p
+                SELECT p.paymentDate, p.paymentMethod, COALESCE(SUM(COALESCE(p.cashAmount, p.amount)), 0),
+                       COALESCE(SUM(p.splitCashPart), 0), COALESCE(SUM(p.splitTerminalPart), 0) FROM Payment p
                 WHERE p.paymentDate BETWEEN :f AND :t AND p.status = :paid
                 GROUP BY p.paymentDate, p.paymentMethod
                 """, Object[].class).setParameter("f", from).setParameter("t", to)
             .setParameter("paid", PaymentStatus.PAID).getResultList()) {
             BigDecimal amount = nz((BigDecimal) row[2]);
             add(s.incomeSeries, idx.apply((LocalDate) row[0]), amount);
-            s.incomeByMethod.merge(row[1] != null ? row[1].toString() : "UNKNOWN", amount, BigDecimal::add);
+            // V96 "Naqd + terminal": qismlar CASH va TERMINAL ga (qismsiz qoldiq — usulning o'z nomida)
+            BigDecimal splitCash = nz((BigDecimal) row[3]);
+            BigDecimal splitTerminal = nz((BigDecimal) row[4]);
+            BigDecimal rest = amount.subtract(splitCash).subtract(splitTerminal);
+            if (splitCash.signum() > 0) {
+                s.incomeByMethod.merge(PaymentMethod.CASH.name(), splitCash, BigDecimal::add);
+            }
+            if (splitTerminal.signum() > 0) {
+                s.incomeByMethod.merge(PaymentMethod.TERMINAL.name(), splitTerminal, BigDecimal::add);
+            }
+            if (rest.signum() != 0 || (splitCash.signum() == 0 && splitTerminal.signum() == 0)) {
+                s.incomeByMethod.merge(row[1] != null ? row[1].toString() : "UNKNOWN", rest, BigDecimal::add);
+            }
         }
         // Xarajat, boshqa kirim, qaytarish — moliya hisoboti bilan bir xil tasnif (FinanceService.classifyByDay)
         financeService.classifyByDay(from, to).forEach((day, c) -> {

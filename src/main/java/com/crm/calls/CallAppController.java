@@ -43,6 +43,7 @@ public class CallAppController {
     private final CallExclusionService exclusionService;
     private final CallDeviceService deviceService;
     private final com.crm.service.LeadStageService leadStageService;
+    private final com.crm.repository.LeadRejectReasonRepository leadRejectReasonRepository;
     private final CallSearchService searchService;
     private final CallQueryService queryService;
     private final CallDeleteService deleteService;
@@ -156,6 +157,16 @@ public class CallAppController {
     @GetMapping(value = "/lead-stages")
     public ApiResponse<List<com.crm.dto.response.LeadStageResponse>> leadStages() {
         return ApiResponse.success(leadStageService.getAll());
+    }
+
+    /**
+     * Faol rad etish sabablari (V95) — natija ekranida REJECTED bosqichi tanlanganda ({@code GET
+     * /api/leads/reject-reasons} bilan bir xil shakl). Natijada {@code rejectReasonId} ixtiyoriy.
+     */
+    @GetMapping(value = "/lead-reject-reasons")
+    public ApiResponse<List<com.crm.dto.response.LeadRejectReasonResponse>> leadRejectReasons() {
+        return ApiResponse.success(leadRejectReasonRepository.findByIsActiveTrueOrderBySortOrderAscIdAsc().stream()
+            .map(com.crm.service.LeadRejectReasonService::toResponse).toList());
     }
 
     /**

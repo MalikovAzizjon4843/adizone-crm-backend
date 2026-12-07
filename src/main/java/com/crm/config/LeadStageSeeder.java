@@ -127,6 +127,10 @@ public class LeadStageSeeder implements ApplicationRunner {
             .sortOrder(sortOrder)
             .kind(kind)
             .requiresAmount(requiresAmount)
+            // V95: to'lov bosqichlari va konvert — WON, rad etish — LOST, qolgani ACTIVE (migratsiya bilan bir xil)
+            .category(requiresAmount && kind == StageKind.OPEN
+                ? com.crm.entity.enums.StageCategory.WON
+                : com.crm.entity.enums.StageCategory.defaultFor(kind))
             .isActive(true)
             .build();
     }

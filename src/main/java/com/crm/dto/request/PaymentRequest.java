@@ -28,10 +28,16 @@ public class PaymentRequest {
     /** Kassaga yoziladigan usulni majburan belgilaydi (PaymentMethod nomi).
      *  Ko'rsatilmasa — paymentMethod ishlatiladi. Eski "PLASTIC" -> CARD. */
     private String paymentMethodForCash;
-    /** Faqat CASH_AND_CARD uchun: kassaga tushadigan summaning naqd qismi. */
+    /** Faqat SPLIT usullarda (CASH_AND_CARD, CASH_AND_TERMINAL): kassaga tushadigan summaning naqd qismi. */
     private BigDecimal cashPart;
     /** Faqat CASH_AND_CARD uchun: kassaga tushadigan summaning karta qismi. */
     private BigDecimal cardPart;
+    /**
+     * Faqat CASH_AND_TERMINAL ("Naqd + terminal", V96): kassaga tushadigan summaning terminal qismi.
+     * {@code cashPart + terminalPart} = kassaga tushadigan summa, ikkalasi ham {@code > 0}.
+     * Yuborilmasa {@code cardPart} terminal qismi sifatida olinadi.
+     */
+    private BigDecimal terminalPart;
     /** O'quvchi balansidan foydalanilsinmi. null/false — balans ishlatilmaydi. */
     private Boolean useBalance;
     /**

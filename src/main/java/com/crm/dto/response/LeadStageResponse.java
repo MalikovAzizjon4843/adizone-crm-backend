@@ -24,6 +24,8 @@ public class LeadStageResponse {
     private String color;
     private Integer sortOrder;
     private StageKind kind;
+    /** Toifa (V95): ACTIVE | WON | LOST | OTHER — rang va tartib {@code GET /api/enums/lead-stage-categories} da. */
+    private com.crm.entity.enums.StageCategory category;
     /** Shu bosqichga o'tishda summa majburiymi. */
     private Boolean requiresAmount;
     /** Shu bosqichda lidda kamida bitta ochiq vazifa majburiymi (faqat OPEN bosqichda amal qiladi). */

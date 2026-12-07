@@ -20,7 +20,7 @@ import java.math.BigDecimal;
 
 /**
  * Topshirishning usul bo'yicha qatori (V86): topshirilmagan yozuvlar oqimi aniq {@link PaymentMethod} kesimida
- * (CASH_AND_CARD — CASH va CARD ga bo'linadi, eski BANK — TERMINAL ga). {@code actual} — Direktor kiritgan
+ * (CASH_AND_CARD — CASH va CARD ga, CASH_AND_TERMINAL — CASH va TERMINAL ga bo'linadi, eski BANK — TERMINAL ga). {@code actual} — Direktor kiritgan
  * (naqd: sanalgan; naqdsiz: terminal Z-hisobot / Click kabineti), {@code diff = actual − expected_net}.
  */
 @Entity

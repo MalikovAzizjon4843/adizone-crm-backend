@@ -12,6 +12,7 @@ import com.crm.dto.response.DebtorResponse;
 import com.crm.dto.response.DebtorsListResponse;
 import com.crm.dto.response.ExpectedPaymentsResponse;
 import com.crm.dto.response.PaymentHistoryResponse;
+import com.crm.dto.response.PaymentPartDto;
 import com.crm.dto.response.PaymentPreviewResponse;
 import com.crm.dto.response.PaymentResponse;
 import com.crm.dto.response.PaymentSummary;
@@ -373,6 +374,10 @@ public class PaymentService {
             .formattedAmount(formatUzs(p.getAmount()))
             .paymentDate(p.getPaymentDate())
             .paymentMethod(p.getPaymentMethod())
+            .paymentMethodLabel(p.getPaymentMethod() != null ? p.getPaymentMethod().getLabel() : null)
+            .splitCashPart(p.getSplitCashPart())
+            .splitTerminalPart(p.getSplitTerminalPart())
+            .parts(partsOf(p))
             .status(p.getStatus())
             .periodFrom(p.getPeriodFrom())
             .periodTo(p.getPeriodTo())
@@ -387,6 +392,18 @@ public class PaymentService {
                 ? (p.getCancelledBy().getFirstName() + " " + p.getCancelledBy().getLastName()).trim() : null)
             .cancelReason(p.getCancelReason())
             .build();
+    }
+
+    /** Chek qatorlari: "Naqd + terminal" — naqd va terminal alohida; boshqa to'lov — bo'sh. */
+    static List<PaymentPartDto> partsOf(Payment p) {
+        if (p.getSplitCashPart() == null || p.getSplitTerminalPart() == null) {
+            return List.of();
+        }
+        return List.of(
+            PaymentPartDto.builder().method(PaymentMethod.CASH).label(PaymentMethod.CASH.getLabel())
+                .amount(p.getSplitCashPart()).build(),
+            PaymentPartDto.builder().method(PaymentMethod.TERMINAL).label(PaymentMethod.TERMINAL.getLabel())
+                .amount(p.getSplitTerminalPart()).build());
     }
 
     /** "Ism Familiya" (bo'shlari tashlanadi); ikkalasi bo'sh bo'lsa login; foydalanuvchi yo'q — null. */

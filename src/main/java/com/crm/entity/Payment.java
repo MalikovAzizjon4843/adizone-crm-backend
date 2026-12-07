@@ -101,6 +101,17 @@ public class Payment {
     private BigDecimal cashAmount;
 
     /**
+     * V96: "Naqd + terminal" (kassaga CASH_AND_TERMINAL bilan tushgan) to'lovning naqd qismi. Boshqa to'lovlarda null.
+     * {@code ck_payments_split_parts}: ikkalasi null YOKI ikkalasi {@code > 0} va yig'indisi = {@code cashAmount}.
+     */
+    @Column(name = "split_cash_part", precision = 12, scale = 2)
+    private BigDecimal splitCashPart;
+
+    /** V96: "Naqd + terminal" to'lovning terminal qismi. Boshqa to'lovlarda null. */
+    @Column(name = "split_terminal_part", precision = 12, scale = 2)
+    private BigDecimal splitTerminalPart;
+
+    /**
      * {@code Idempotency-Key} sarlavhasi (§7.3). UNIQUE, NULL ruxsat — eski front
      * kalitsiz ham ishlaydi (himoyasiz).
      */

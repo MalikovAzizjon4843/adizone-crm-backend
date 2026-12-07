@@ -31,6 +31,8 @@ spring:
       # Separator — butun fayl bitta statement: DO $$ ... $$ bloklarini ScriptUtils
       # ';' bo'yicha bo'lib yubormasin (pgjdbc ko'p statementli matnni o'zi ajratadi).
       separator: "^^^ END OF SCRIPT ^^^"
+      # V95 da kirill matn bor ("Не квал") — Windows'da standart kodirovka (cp1251/cp1252) uni buzadi
+      encoding: UTF-8
       schema-locations:
         - classpath:db/migration/V52__billing_v2.sql
         - classpath:db/migration/V53__director_dashboard.sql
@@ -74,6 +76,8 @@ spring:
         - classpath:db/migration/V91__call_device_sync_settings.sql
         - classpath:db/migration/V92__call_device_heartbeat.sql
         - classpath:db/migration/V94__call_app_releases.sql
+        - classpath:db/migration/V95__lead_stage_category_reject_reasons.sql
+        - classpath:db/migration/V96__payment_cash_terminal_split.sql
         - classpath:pgtest-schema.sql
 
 app:

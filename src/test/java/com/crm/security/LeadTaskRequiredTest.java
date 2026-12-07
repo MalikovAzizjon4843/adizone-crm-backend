@@ -52,6 +52,7 @@ class LeadTaskRequiredTest extends Phase5ItBase {
     @Autowired LeadStageRepository leadStageRepository;
     @Autowired LeadStageService leadStageService;
     @Autowired TaskRepository taskRepository;
+    @Autowired com.crm.repository.LeadRejectReasonRepository rejectReasonRepository;
     @Autowired TaskService taskService;
     @Autowired MetaLeadIngestService metaLeadIngestService;
     @Autowired MetaProperties metaProperties;
@@ -130,7 +131,10 @@ class LeadTaskRequiredTest extends Phase5ItBase {
         assertThat(leadStageService.requiresTask("CONTACTED")).isTrue();
 
         Long leadId = lead("NEW", manager);
-        changeStatus(leadId, "{\"status\":\"REJECTED\"}", manager).andExpect(status().isOk());
+        Long reasonId = rejectReasonRepository.findByIsActiveTrueOrderBySortOrderAscIdAsc().stream()
+            .filter(r -> !Boolean.TRUE.equals(r.getRequiresComment())).findFirst().orElseThrow().getId();
+        changeStatus(leadId, "{\"status\":\"REJECTED\",\"rejectReasonId\":" + reasonId + "}", manager)
+            .andExpect(status().isOk());
 
         // Konvert bosqichidagi lidning oxirgi vazifasini yopish ham erkin
         Long converted = lead("CONVERTED_OFFLINE", manager);

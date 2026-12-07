@@ -7,9 +7,11 @@ import com.crm.config.Messages;
 import com.crm.dto.request.LeadStageRequest;
 import com.crm.dto.response.LeadStageResponse;
 import com.crm.entity.LeadStage;
+import com.crm.entity.enums.StageCategory;
 import com.crm.entity.enums.StageKind;
 import com.crm.entity.enums.StudyFormat;
 import com.crm.exception.BadRequestException;
+import com.crm.exception.CodedException;
 import com.crm.exception.ResourceNotFoundException;
 import com.crm.repository.LeadRepository;
 import com.crm.repository.LeadStageRepository;
@@ -66,7 +68,7 @@ public class LeadStageService {
     private record Snapshot(String code, String nameUz, String nameRu, String nameEn,
                             StageKind kind, boolean active, int sortOrder,
                             boolean requiresAmount, boolean requiresTask,
-                            com.crm.entity.enums.FunnelStep funnelStep) {
+                            com.crm.entity.enums.FunnelStep funnelStep, StageCategory category) {
     }
 
     @Transactional(readOnly = true)
@@ -99,6 +101,7 @@ public class LeadStageService {
             .isActive(request.getIsActive() == null || request.getIsActive())
             .funnelStep(request.getFunnelStep() != null
                 ? request.getFunnelStep() : com.crm.entity.enums.FunnelStep.NONE)
+            .category(requireCategory(StageKind.OPEN, request.getCategory()))
             .build();
         LeadStage saved = leadStageRepository.save(stage);
         invalidateCache();
@@ -146,6 +149,11 @@ public class LeadStageService {
         if (request.getFunnelStep() != null) {
             AuditContext.change("funnelStep", stage.getFunnelStep(), request.getFunnelStep());
             stage.setFunnelStep(request.getFunnelStep());
+        }
+        if (request.getCategory() != null && request.getCategory() != stage.getCategory()) {
+            StageCategory category = requireCategory(stage.getKind(), request.getCategory());
+            AuditContext.change("category", stage.getCategory(), category);
+            stage.setCategory(category);
         }
         LeadStage saved = leadStageRepository.save(stage);
         invalidateCache();
@@ -354,6 +362,28 @@ public class LeadStageService {
         return stage.funnelStep() != null ? stage.funnelStep().rank() : 0;
     }
 
+    /** Rad etish (kind = REJECTED) bosqich kodlari — sabab majburiyligi va {@code rejectReasons} filtri uchun. */
+    public Set<String> rejectedCodes() {
+        return codesOfKind(StageKind.REJECTED);
+    }
+
+    /** Bosqich toifasi; noma'lum kod — null. */
+    public StageCategory categoryOf(String code) {
+        Snapshot stage = cache().get(normalize(code));
+        return stage != null ? stage.category() : null;
+    }
+
+    /** Shu toifalardagi bosqich kodlari (nofaollari ham — filtr eski lidlarni ham topsin). */
+    public Set<String> codesOfCategories(java.util.Collection<StageCategory> categories) {
+        if (categories == null || categories.isEmpty()) {
+            return Set.of();
+        }
+        return cache().values().stream()
+            .filter(st -> categories.contains(st.category()))
+            .map(Snapshot::code)
+            .collect(Collectors.toSet());
+    }
+
     public boolean isRejected(String code) {
         Snapshot stage = cache().get(normalize(code));
         return stage != null && stage.kind() == StageKind.REJECTED;
@@ -433,7 +463,8 @@ public class LeadStageService {
                 stage.getSortOrder() != null ? stage.getSortOrder() : 0,
                 Boolean.TRUE.equals(stage.getRequiresAmount()),
                 Boolean.TRUE.equals(stage.getRequiresTask()),
-                stage.getFunnelStep() != null ? stage.getFunnelStep() : com.crm.entity.enums.FunnelStep.NONE));
+                stage.getFunnelStep() != null ? stage.getFunnelStep() : com.crm.entity.enums.FunnelStep.NONE,
+                stage.getCategory() != null ? stage.getCategory() : StageCategory.defaultFor(stage.getKind())));
         }
         log.debug("lead_stages keshi yuklandi: {} ta bosqich", loaded.size());
         return loaded;
@@ -471,6 +502,20 @@ public class LeadStageService {
     private LeadStage getOrThrow(Long id) {
         return leadStageRepository.findById(id)
             .orElseThrow(() -> new ResourceNotFoundException("LeadStage", id));
+    }
+
+    /**
+     * Toifa shu turga mosmi: CONVERTED → faqat WON, REJECTED → faqat LOST, OPEN → LOST dan boshqasi.
+     * {@code null} — tur standarti.
+     */
+    private StageCategory requireCategory(StageKind kind, StageCategory requested) {
+        if (requested == null) {
+            return StageCategory.defaultFor(kind);
+        }
+        if (!requested.allowedFor(kind)) {
+            throw CodedException.badRequest("leadStage.category.invalid", requested.name(), kind.name());
+        }
+        return requested;
     }
 
     private String requireColor(String raw) {
@@ -538,6 +583,7 @@ public class LeadStageService {
             .color(stage.getColor())
             .sortOrder(stage.getSortOrder())
             .kind(stage.getKind())
+            .category(stage.getCategory())
             .requiresAmount(stage.getRequiresAmount())
             .requiresTask(stage.getRequiresTask())
             .isActive(stage.getIsActive())

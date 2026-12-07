@@ -24,6 +24,11 @@ public enum PaymentMethod {
      */
     BANK("Bank o'tkazmasi", "🏦", CashBucket.NON_CASH, false),
     CASH_AND_CARD("Naqd + Karta", "💵💳", CashBucket.SPLIT, false),
+    /**
+     * V96: bitta to'lov ikki usulda — naqd qism kassaning naqd chelagiga, terminal qism plastik chelakka va TERMINAL
+     * kanaliga. Qismlar {@code cashPart} + {@code cardPart} (= terminal qism) ustunlarida; ikkalasi ham {@code > 0}.
+     */
+    CASH_AND_TERMINAL("Naqd + terminal", "💵🖥️", CashBucket.SPLIT, false),
     OTHER("Boshqa", "❓", CashBucket.NON_CASH, false);
 
     /** Summa kassaning qaysi balansiga tushishi. */
@@ -70,6 +75,28 @@ public enum PaymentMethod {
     /** Onlayn to'lov tizimimi? Kassada "onlayn qabul qilish" yoqilgan bo'lishi shart. */
     public boolean isOnline() {
         return online;
+    }
+
+    /** Ikki qismga bo'linadigan usulmi (CASH_AND_CARD, CASH_AND_TERMINAL). */
+    public boolean isSplit() {
+        return cashBucket == CashBucket.SPLIT;
+    }
+
+    /**
+     * SPLIT usulining naqdsiz qismi ({@code cardPart}) qaysi aniq usulga tushadi: CASH_AND_CARD — CARD,
+     * CASH_AND_TERMINAL — TERMINAL; boshqa usullarda null.
+     */
+    public PaymentMethod splitNonCashMethod() {
+        return switch (this) {
+            case CASH_AND_CARD -> CARD;
+            case CASH_AND_TERMINAL -> TERMINAL;
+            default -> null;
+        };
+    }
+
+    /** Qismlarning ikkalasi ham musbat bo'lishi shartmi (CASH_AND_TERMINAL; eski CASH_AND_CARD da 0 qism ruxsat). */
+    public boolean requiresPositiveParts() {
+        return this == CASH_AND_TERMINAL;
     }
 
     /** Yangi to'lov / xarajat / kassa yozuvida ishlatsa bo'ladimi (BANK — yo'q, buyurtmachi qarori 2026-10-05). */

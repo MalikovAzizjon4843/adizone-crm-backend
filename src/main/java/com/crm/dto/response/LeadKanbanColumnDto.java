@@ -26,6 +26,8 @@ public class LeadKanbanColumnDto {
     private String status;
     /** Joriy tildagi nomi. */
     private String statusLabel;
+    /** Bosqich toifasi (V95). Biriktirilmaganlar ustunida null. */
+    private com.crm.entity.enums.StageCategory category;
     private long count;
     private BigDecimal totalAmount;
 }

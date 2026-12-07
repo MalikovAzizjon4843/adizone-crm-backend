@@ -9,6 +9,7 @@ import com.crm.dto.request.LeadCommentRequest;
 import com.crm.dto.request.LeadNoteRequest;
 import com.crm.dto.request.LeadConvertRequest;
 import com.crm.dto.request.LeadCreateRequest;
+import com.crm.dto.request.LeadFilter;
 import com.crm.dto.request.LeadRequest;
 import com.crm.dto.request.NextTaskRequest;
 import com.crm.dto.request.StudentGroupRequest;
@@ -28,6 +29,7 @@ import com.crm.entity.LeadAssignment;
 import com.crm.entity.Lead;
 import com.crm.entity.LeadComment;
 import com.crm.entity.LeadNote;
+import com.crm.entity.LeadRejectReason;
 import com.crm.entity.LeadStatusHistory;
 import com.crm.entity.Student;
 import com.crm.entity.Task;
@@ -121,6 +123,8 @@ public class LeadService {
     private final EntityManager entityManager;
     private final com.crm.dashboard.LeadFunnelTracker leadFunnelTracker;
     private final NotificationService notificationService;
+    private final LeadRejectReasonService leadRejectReasonService;
+    private final LeadFilterSpecBuilder leadFilterSpecBuilder;
 
     @Transactional
     @Audited(action = AuditAction.CREATE, entity = "Lead",
@@ -171,6 +175,14 @@ public class LeadService {
         User current = leadAccessService.getCurrentUserOrThrow();
         Optional<Long> scope = leadAccessService.resolveOperatorScope();
         User assignee = resolveLeadAssignee(request.getAssignedUserId(), current, scope);
+        String initialStatus = request.getStatus() != null && !request.getStatus().isBlank()
+                ? leadStageService.requireActiveCode(request.getStatus())
+                : Lead.DEFAULT_STATUS;
+        // Kanbanning "Rad etildi" ustuniga tez qo'shish ham rad etish — sabab majburiy (V95)
+        LeadRejectReasonService.Resolved rejection = leadStageService.isRejected(initialStatus)
+                ? leadRejectReasonService.resolve(
+                        LeadRejectInput.of(request.getRejectReasonId(), request.getRejectComment()), true)
+                : null;
 
         Lead lead = Lead.builder()
                 .fullName(request.getFullName())
@@ -185,9 +197,9 @@ public class LeadService {
                         ? request.getSource().toUpperCase()
                         : "WEBSITE")
                 .notes(request.getNotes())
-                .status(request.getStatus() != null && !request.getStatus().isBlank()
-                        ? leadStageService.requireActiveCode(request.getStatus())
-                        : Lead.DEFAULT_STATUS)
+                .status(initialStatus)
+                .rejectReason(rejection != null ? rejection.reason() : null)
+                .rejectComment(rejection != null ? rejection.comment() : null)
                 .assignedUser(assignee)
                 .assignedAt(assignee != null ? leadFunnelTracker.now() : null)
                 .createdBy(current)
@@ -277,22 +289,22 @@ public class LeadService {
             int page, int size, String status, String search,
             Long assignedUserId, Boolean unassigned,
             String fromDate, String toDate, String source, List<Long> stageIds) {
-        // Doira (LeadScope) so'rovga majburan qo'shiladi; SALES_MANAGER da so'rovdagi assignedUserId e'tiborga
-        // olinmaydi, unassigned — faqat sales-see-unassigned yoqilgan bo'lsa (doira ichida toraytiradi).
-        LeadScope scope = leadAccessService.currentScope();
+        return getAll(page, size,
+            LeadFilter.legacy(status, search, assignedUserId, unassigned, fromDate, toDate, source, stageIds));
+    }
 
+    /**
+     * Lidlar ro'yxati — kengaytirilgan filtr ({@link LeadFilter}, {@link LeadFilterSpecBuilder}) + doira.
+     * Doira (LeadScope) so'rovga majburan qo'shiladi; SALES_MANAGER da eski {@code assignedUserId} e'tiborga
+     * olinmaydi, {@code unassigned} — faqat sales-see-unassigned yoqilgan bo'lsa.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<LeadResponse> getAll(int page, int size, LeadFilter filter) {
+        LeadScope scope = leadAccessService.currentScope();
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
         Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by("createdAt").descending());
-        Specification<Lead> spec = scopedLeadSpec(scope,
-            status, search, assignedUserId, unassigned, fromDate, toDate, source);
-        List<Long> ids = stageIds == null ? List.of()
-            : stageIds.stream().filter(java.util.Objects::nonNull).distinct().toList();
-        if (!ids.isEmpty()) {
-            List<String> codes = leadStageService.codesByIds(ids);
-            spec = spec.and((root, query, cb) -> codes.isEmpty() ? cb.disjunction() : root.get("status").in(codes));
-        }
-        Page<Lead> leads = leadRepository.findAll(spec, pageable);
+        Page<Lead> leads = leadRepository.findAll(leadFilterSpecBuilder.build(filter, scope), pageable);
         return toPageResponse(leads);
     }
 
@@ -350,6 +362,9 @@ public class LeadService {
                     ? formatUserName(row.getChangedBy()) : null)
                 .changedAt(row.getChangedAt())
                 .note(row.getNote())
+                .rejectReasonId(row.getRejectReason() != null ? row.getRejectReason().getId() : null)
+                .rejectReasonName(row.getRejectReason() != null ? row.getRejectReason().getName() : null)
+                .rejectComment(row.getRejectComment())
                 .daysInPreviousStatus(days)
                 .build());
         }
@@ -435,6 +450,25 @@ public class LeadService {
         entityId = "#result.id",
         label = "#result.fullName")
     public LeadResponse updateStatus(Long id, String status, BigDecimal amount, NextTaskRequest nextTask) {
+        return updateStatus(id, status, amount, nextTask, LeadRejectInput.NONE, true);
+    }
+
+    /**
+     * Bosqichni o'zgartiradi — CRM (karta, kanban drag, ommaviy) va qo'ng'iroqlar ilovasi uchun yagona yo'l.
+     *
+     * <p>Rad etish (V95): yangi bosqich {@code kind = REJECTED} va lid unga KIRAYOTGAN bo'lsa sabab
+     * {@code rejectReasonRequired} da majburiy (CRM — true, qo'ng'iroqlar ilovasi — false: eski ilova versiyalari
+     * sababsiz yuboradi). Sabab va izoh lidga hamda {@code lead_status_history} ga yoziladi. Lid REJECTED da
+     * turgan bo'lsa va sabab berilsa — tuzatiladi (tarix qatorisiz). REJECTED dan chiqarilganda lid sababi
+     * tozalanadi, tarixda qoladi.
+     */
+    @Transactional
+    @Audited(action = AuditAction.STATUS_CHANGE, entity = "Lead",
+        summary = "'Lid bosqichi: ' + #result.status",
+        entityId = "#result.id",
+        label = "#result.fullName")
+    public LeadResponse updateStatus(Long id, String status, BigDecimal amount, NextTaskRequest nextTask,
+                                     LeadRejectInput reject, boolean rejectReasonRequired) {
         Lead lead = leadRepository.findById(id)
                 .orElseThrow(() -> new ResourceNotFoundException("Lead", id));
         leadAccessService.assertCanAccessLead(lead);
@@ -460,6 +494,15 @@ public class LeadService {
             throw new BadRequestException(messages.get("lead.status.convertedManually"));
         }
 
+        // Rad etish sababi — hech narsa o'zgarmasdan OLDIN tekshiriladi (V95)
+        boolean entering = !newStatus.equals(oldStatus);
+        boolean toRejected = leadStageService.isRejected(newStatus);
+        LeadRejectInput rejectInput = reject != null ? reject : LeadRejectInput.NONE;
+        LeadRejectReasonService.Resolved rejection = null;
+        if (toRejected && (entering || rejectInput.hasReason())) {
+            rejection = leadRejectReasonService.resolve(rejectInput, rejectReasonRequired && entering);
+        }
+
         if (amount != null) {
             if (amount.signum() < 0) {
                 throw new BadRequestException(messages.get("lead.amount.negative"));
@@ -483,10 +526,17 @@ public class LeadService {
 
         lead.setStatus(newStatus);
 
+        if (rejection != null) {
+            applyRejection(lead, rejection);
+        } else if (!toRejected) {
+            clearRejection(lead);
+        }
+
         // Bir xil bosqichga qayta o'tish tarixni ham, auditni ham to'ldirmasin
         if (!newStatus.equals(oldStatus)) {
             AuditContext.change("status", oldStatus, newStatus);
-            recordStatusChange(lead, oldStatus, newStatus, null);
+            recordStatusChange(lead, oldStatus, newStatus, null,
+                rejection != null ? rejection.reason() : null, rejection != null ? rejection.comment() : null);
             // nextTask (berilgan bo'lsa) pastda — bekor qilishdan KEYIN yaratiladi
             cancelOpenTasksIfClosed(lead, newStatus);
         }
@@ -503,6 +553,28 @@ public class LeadService {
             taskService.createNextTask(saved, nextTask);
         }
         return toResponse(saved);
+    }
+
+    /** Lidga joriy rad etish sababi va izohini yozadi (audit bilan). */
+    private void applyRejection(Lead lead, LeadRejectReasonService.Resolved rejection) {
+        String oldName = lead.getRejectReason() != null ? lead.getRejectReason().getName() : null;
+        String newName = rejection.reason() != null ? rejection.reason().getName() : null;
+        if (!java.util.Objects.equals(oldName, newName)) {
+            AuditContext.change("rejectReason", oldName, newName);
+        }
+        if (!java.util.Objects.equals(lead.getRejectComment(), rejection.comment())) {
+            AuditContext.change("rejectComment", lead.getRejectComment(), rejection.comment());
+        }
+        lead.setRejectReason(rejection.reason());
+        lead.setRejectComment(rejection.comment());
+    }
+
+    /** REJECTED dan chiqqan lid — joriy sabab tozalanadi (tarixda qoladi). */
+    private static void clearRejection(Lead lead) {
+        if (lead.getRejectReason() != null || lead.getRejectComment() != null) {
+            lead.setRejectReason(null);
+            lead.setRejectComment(null);
+        }
     }
 
     /** "To'lov qabul qilindi: 850 000 UZS" — summa bo'sh bo'lsa faqat matn. */
@@ -816,6 +888,8 @@ public class LeadService {
         lead.setStudent(student);
         lead.setConverted(true);
         lead.setStatus(convertedCode);
+        // Rad etilgan liddan o'quvchi — joriy sabab tozalanadi (tarixda qoladi, V95)
+        clearRejection(lead);
 
         if (!convertedCode.equals(statusBeforeConvert)) {
             recordStatusChange(lead, statusBeforeConvert, convertedCode,
@@ -849,36 +923,44 @@ public class LeadService {
      * nol qaytaradi.
      *
      * <p>Filtrlar ({@code search, assignedUserId, unassigned, fromDate, toDate, source}) —
-     * {@link #getAll} bilan bir xil spetsifikatsiya ({@link #buildLeadSpec}) va bir xil
+     * {@link #getAll} bilan bir xil spetsifikatsiya ({@link LeadFilterSpecBuilder}) va bir xil
      * SALES_MANAGER qoidasi. Filtr berilmasa — avvalgi so'rovlar (natija o'zgarmaydi).
      */
     @Transactional(readOnly = true)
     public LeadKanbanStatsResponse getKanbanStats(
             String search, Long assignedUserId, Boolean unassigned,
             String fromDate, String toDate, String source) {
+        return getKanbanStats(LeadFilter.legacy(null, search, assignedUserId, unassigned, fromDate, toDate, source,
+            null));
+    }
+
+    /**
+     * Kanban sarlavhalari — {@link #getAll(int, int, LeadFilter)} bilan BIR XIL filtr va doira. Bosqich cheklovi
+     * ({@code stages}, {@code stageId}, {@code categories}) berilsa faqat shu ustunlar qaytadi.
+     */
+    @Transactional(readOnly = true)
+    public LeadKanbanStatsResponse getKanbanStats(LeadFilter filter) {
         LeadScope scope = leadAccessService.currentScope();
-        boolean filtered = (search != null && !search.isBlank())
-                || assignedUserId != null
-                || Boolean.TRUE.equals(unassigned)
-                || (fromDate != null && !fromDate.isBlank())
-                || (toDate != null && !toDate.isBlank())
-                || (source != null && !source.isBlank());
+        LeadFilter f = filter != null ? filter : new LeadFilter();
+        Specification<Lead> spec = leadFilterSpecBuilder.build(f, scope);
+        java.util.Optional<Set<String>> onlyStages = leadFilterSpecBuilder.stageRestriction(f);
 
         List<Object[]> rows;
-        if (filtered || scope.isRestricted()) {
-            rows = countKanbanGrouped(scopedLeadSpec(scope,
-                    null, search, assignedUserId, unassigned, fromDate, toDate, source));
-        } else {
+        if (isUnfiltered(f) && !scope.isRestricted()) {
             rows = leadRepository.countKanbanGrouped();
+        } else {
+            rows = countKanbanGrouped(spec);
         }
 
-        // Bosqichlar tartibi lead_stages dan — bo'sh ustun ham qaytadi.
+        // Bosqichlar tartibi lead_stages dan — bo'sh ustun ham qaytadi (cheklov bo'lsa — faqat cheklovdagilar).
         Map<String, Long> counts = new LinkedHashMap<>();
         Map<String, BigDecimal> amounts = new LinkedHashMap<>();
-        leadStageService.orderedCodes().forEach(code -> {
-            counts.put(code, 0L);
-            amounts.put(code, BigDecimal.ZERO);
-        });
+        leadStageService.orderedCodes().stream()
+            .filter(code -> onlyStages.isEmpty() || onlyStages.get().contains(code))
+            .forEach(code -> {
+                counts.put(code, 0L);
+                amounts.put(code, BigDecimal.ZERO);
+            });
 
         long unassignedCount = 0L;
         BigDecimal unassignedAmount = BigDecimal.ZERO;
@@ -898,6 +980,7 @@ public class LeadService {
         counts.forEach((code, count) -> columns.add(LeadKanbanColumnDto.builder()
                 .status(code)
                 .statusLabel(leadStageService.label(code))
+                .category(leadStageService.categoryOf(code))
                 .count(count)
                 .totalAmount(amounts.getOrDefault(code, BigDecimal.ZERO))
                 .build()));
@@ -909,6 +992,11 @@ public class LeadService {
                         .totalAmount(unassignedAmount)
                         .build())
                 .build();
+    }
+
+    /** Filtr umuman berilmagan — kanban tez yo'l (JPQL guruhlash) ishlatiladi. */
+    private static boolean isUnfiltered(LeadFilter f) {
+        return f.equals(new LeadFilter());
     }
 
     private static long toCount(Object value) {
@@ -1140,93 +1228,16 @@ public class LeadService {
     }
 
     /**
-     * {@link #buildLeadSpec} + doira. Cheklangan foydalanuvchida so'rovdagi {@code assignedUserId} tashlanadi (baribir
-     * o'zi), {@code unassigned} esa faqat doira biriktirilmaganlarni qamrasa qoladi — aks holda filtr bo'sh natija
-     * emas, o'z lidlari qaytadi (avvalgi xatti-harakat).
-     */
-    private Specification<Lead> scopedLeadSpec(LeadScope scope,
-            String status, String search, Long assignedUserId, Boolean unassigned,
-            String fromDate, String toDate, String source) {
-        Long userFilter = scope.isAll() ? assignedUserId : null;
-        Boolean unassignedFilter = scope.includeUnassigned() ? unassigned : null;
-        return buildLeadSpec(status, search, userFilter, unassignedFilter, fromDate, toDate, source)
-            .and(scope.toSpec());
-    }
-
-    private Specification<Lead> buildLeadSpec(
-            String status, String search, Long assignedUserId, Boolean unassigned,
-            String fromDate, String toDate, String source) {
-        Specification<Lead> spec = Specification.where(null);
-
-        if (source != null && !source.isBlank()) {
-            // Registrsiz, vergul bilan bir nechta: "instagram,TELEGRAM".
-            List<String> sources = Arrays.stream(source.split(","))
-                    .map(String::trim)
-                    .filter(str -> !str.isEmpty())
-                    .map(str -> str.toUpperCase(Locale.ROOT))
-                    .toList();
-            if (!sources.isEmpty()) {
-                spec = spec.and((root, query, cb) -> cb.upper(root.get("source")).in(sources));
-            }
-        }
-
-        if (status != null && !status.isBlank()) {
-            if (status.contains(",")) {
-                // Filtr uchun ATAYLAB requireActiveCode ishlatilmaydi:
-                // o'chirilgan bosqichdagi eski lidlarni ham izlash kerak.
-                List<String> statuses = Arrays.stream(status.split(","))
-                        .map(String::trim)
-                        .filter(str -> !str.isEmpty())
-                        .map(str -> str.toUpperCase())
-                        .toList();
-                spec = spec.and((root, query, cb) -> root.get("status").in(statuses));
-            } else {
-                String code = status.trim().toUpperCase();
-                spec = spec.and((root, query, cb) -> cb.equal(root.get("status"), code));
-            }
-        }
-        if (assignedUserId != null) {
-            spec = spec.and((root, query, cb) ->
-                    cb.equal(root.get("assignedUser").get("id"), assignedUserId));
-        }
-        if (Boolean.TRUE.equals(unassigned)) {
-            spec = spec.and((root, query, cb) -> cb.isNull(root.get("assignedUser")));
-        }
-        if (search != null && !search.isBlank()) {
-            String term = "%" + search.trim().toLowerCase() + "%";
-            String phoneTerm = "%" + search.trim() + "%";
-            spec = spec.and((root, query, cb) -> cb.or(
-                    cb.like(cb.lower(root.get("fullName")), term),
-                    cb.like(root.get("phone"), phoneTerm)));
-        }
-        if (fromDate != null && !fromDate.isBlank()) {
-            LocalDate start = parseDateParam(fromDate, "fromDate");
-            spec = spec.and((root, query, cb) -> cb.greaterThanOrEqualTo(
-                    root.get("createdAt"), start.atStartOfDay()));
-        }
-        if (toDate != null && !toDate.isBlank()) {
-            LocalDate end = parseDateParam(toDate, "toDate");
-            LocalDateTime exclusiveEnd = end.plusDays(1).atStartOfDay();
-            spec = spec.and((root, query, cb) -> cb.lessThan(
-                    root.get("createdAt"), exclusiveEnd));
-        }
-        return spec;
-    }
-
-    private LocalDate parseDateParam(String value, String paramName) {
-        try {
-            return LocalDate.parse(value.trim());
-        } catch (Exception e) {
-            throw new BadRequestException("Noto'g'ri " + paramName + " formati (yyyy-MM-dd): " + value);
-        }
-    }
-
-    /**
      * Bosqich o'tishini tarixga yozadi. Muallif aniqlanmasa ham yozuv
      * yaratiladi — {@code changedBy} null bo'ladi (masalan kelajakdagi
      * avtomatik o'tishlar uchun), chunki o'tish fakti muallifdan muhimroq.
      */
     private void recordStatusChange(Lead lead, String from, String to, String note) {
+        recordStatusChange(lead, from, to, note, null, null);
+    }
+
+    private void recordStatusChange(Lead lead, String from, String to, String note,
+                                    LeadRejectReason rejectReason, String rejectComment) {
         User actor = getCurrentUser();
         LocalDateTime at = leadFunnelTracker.now();
         leadStatusHistoryRepository.save(LeadStatusHistory.builder()
@@ -1236,6 +1247,8 @@ public class LeadService {
                 .changedBy(actor)
                 .changedAt(at)
                 .note(note)
+                .rejectReason(rejectReason)
+                .rejectComment(rejectComment)
                 .build());
         // Direktor dashboardi: voronka qadami sanalari va operatorning birinchi javobi
         leadFunnelTracker.onStageEntered(lead, to, at);
@@ -1374,6 +1387,7 @@ public class LeadService {
                 .format(lead.getFormat())
                 .status(lead.getStatus())
                 .statusLabel(leadStageService.label(lead.getStatus()))
+                .stageCategory(leadStageService.categoryOf(lead.getStatus()))
                 .amount(lead.getAmount())
                 .source(lead.getSource())
                 .notes(lead.getNotes())
@@ -1394,6 +1408,10 @@ public class LeadService {
                 .openTaskCount(openTaskCount)
                 // Qoida buzilgan: bosqich vazifa talab qiladi (faqat OPEN), ochiq vazifa yo'q
                 .taskMissing(openTaskCount == 0 && leadStageService.requiresTask(lead.getStatus()))
+                .rejectReasonId(lead.getRejectReason() != null ? lead.getRejectReason().getId() : null)
+                .rejectReasonName(lead.getRejectReason() != null ? lead.getRejectReason().getName() : null)
+                .rejectComment(lead.getRejectComment())
+                .rejectedAt(lead.getRejectedAt())
                 .createdAt(lead.getCreatedAt())
                 .updatedAt(lead.getUpdatedAt())
                 .build();
@@ -1419,9 +1437,15 @@ public class LeadService {
 
     @Transactional(readOnly = true)
     public byte[] exportLeadsXlsx(String fromDate, String toDate, String status, Long operatorId) {
-        // Doira: SALES_MANAGER faqat o'z lidlarini eksport qiladi (operatorId e'tiborga olinmaydi)
-        Specification<Lead> spec = scopedLeadSpec(leadAccessService.currentScope(),
-            status, null, operatorId, null, fromDate, toDate, null);
+        LeadFilter filter = LeadFilter.legacy(status, null, null, null, fromDate, toDate, null, null);
+        filter.setOperatorId(operatorId);
+        return exportLeadsXlsx(filter);
+    }
+
+    /** Excel eksport — ro'yxat bilan BIR XIL filtr va doira (SALES_MANAGER faqat o'z lidlari). */
+    @Transactional(readOnly = true)
+    public byte[] exportLeadsXlsx(LeadFilter filter) {
+        Specification<Lead> spec = leadFilterSpecBuilder.build(filter, leadAccessService.currentScope());
         List<Lead> leads = leadRepository.findAll(spec, Sort.by("createdAt").descending());
 
         List<Long> leadIds = leads.stream().map(Lead::getId).toList();
@@ -1456,7 +1480,8 @@ public class LeadService {
             centerStyle.cloneStyleFrom(bodyStyle);
             centerStyle.setAlignment(HorizontalAlignment.CENTER);
 
-            String[] headers = {"№", "Ism", "Telefon", "Manba", "Operator", "Holat", "Izohlar soni", "Sana"};
+            String[] headers = {"№", "Ism", "Telefon", "Manba", "Operator", "Holat", "Izohlar soni", "Sana",
+                "Rad etish sababi"};
             Row headerRow = sheet.createRow(0);
             for (int i = 0; i < headers.length; i++) {
                 Cell cell = headerRow.createCell(i);
@@ -1501,6 +1526,12 @@ public class LeadService {
                 Cell cell7 = row.createCell(7);
                 cell7.setCellValue(lead.getCreatedAt() != null ? lead.getCreatedAt().format(dateFormatter) : "");
                 cell7.setCellStyle(centerStyle);
+
+                // V95: oxirgi ustun — eski ustunlar tartibi (va ularni o'qiydigan skriptlar) buzilmasin
+                Cell cell8 = row.createCell(8);
+                cell8.setCellValue(lead.getRejectReason() != null ? lead.getRejectReason().getName()
+                        + (lead.getRejectComment() != null ? " — " + lead.getRejectComment() : "") : "");
+                cell8.setCellStyle(bodyStyle);
 
                 rowIdx++;
             }

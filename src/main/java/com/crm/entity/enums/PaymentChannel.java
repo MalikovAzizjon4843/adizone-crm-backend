@@ -12,9 +12,10 @@ import java.util.Map;
  * {@link PaymentMethod} → kanal: CLICK/PAYME/UZUM → ONLINE, BANK → TERMINAL (buyurtmachi qarori 2026-10-05:
  * bank to'lovi = terminal; BANK kanali yo'q), qolganlari o'z nomi bilan.
  *
- * <p>{@link PaymentMethod#CASH_AND_CARD} ikkiga bo'linadi — {@code cashPart → CASH},
- * {@code cardPart → CARD} ({@code CashRegisterService.bucketAmounts} bilan aynan bir xil).
- * Qismlari saqlanmagan eski CASH_AND_CARD yozuvi va usuli yo'q yozuv to'liq CASH ga — saqlangan
+ * <p>SPLIT usullar ikkiga bo'linadi — {@code cashPart → CASH}, {@code cardPart →} usulning naqdsiz kanali:
+ * {@link PaymentMethod#CASH_AND_CARD} — CARD, {@link PaymentMethod#CASH_AND_TERMINAL} — TERMINAL (V96)
+ * ({@code CashRegisterService.bucketAmounts} bilan aynan bir xil: naqd qism — naqd chelak, qolgani — plastik).
+ * Qismlari saqlanmagan eski SPLIT yozuvi va usuli yo'q yozuv to'liq CASH ga — saqlangan
  * {@code cash_balance} ham shunday yozilgan.
  *
  * <p>Bazada saqlanmaydi: har doim {@code payment_method} + {@code cash_part/card_part} dan hisoblanadi.
@@ -42,13 +43,13 @@ public enum PaymentChannel {
         return this == CASH;
     }
 
-    /** Bo'linmaydigan usul kanali; CASH_AND_CARD uchun {@link #split} ishlatiladi. */
+    /** Bo'linmaydigan usul kanali; SPLIT usullar uchun {@link #split} ishlatiladi (qismsiz eski yozuv — CASH). */
     public static PaymentChannel of(PaymentMethod method) {
         if (method == null) {
             return CASH;
         }
         return switch (method) {
-            case CASH, CASH_AND_CARD -> CASH;
+            case CASH, CASH_AND_CARD, CASH_AND_TERMINAL -> CASH;
             case CARD -> CARD;
             case TERMINAL, BANK -> TERMINAL;   // BANK — eski yozuvlar (V78 dan oldin): bank to'lovi = terminal
             case CLICK, PAYME, UZUM -> ONLINE;
@@ -61,12 +62,12 @@ public enum PaymentChannel {
                                                         BigDecimal cashPart, BigDecimal cardPart) {
         Map<PaymentChannel, BigDecimal> out = new EnumMap<>(PaymentChannel.class);
         BigDecimal value = amount != null ? amount : BigDecimal.ZERO;
-        if (method == PaymentMethod.CASH_AND_CARD && cashPart != null && cardPart != null) {
+        if (method != null && method.isSplit() && cashPart != null && cardPart != null) {
             if (cashPart.signum() != 0) {
                 out.put(CASH, cashPart);
             }
             if (cardPart.signum() != 0) {
-                out.put(CARD, cardPart);
+                out.merge(splitNonCashChannel(method), cardPart, BigDecimal::add);
             }
             return out;
         }
@@ -74,10 +75,19 @@ public enum PaymentChannel {
         return out;
     }
 
-    /** Shu kanalga tushishi mumkin bo'lgan usullar (filtr uchun); CASH_AND_CARD — CASH va CARD da. */
+    /** SPLIT usulning naqdsiz qismi kanali: CASH_AND_CARD — CARD, CASH_AND_TERMINAL — TERMINAL; boshqasi — null. */
+    public static PaymentChannel splitNonCashChannel(PaymentMethod method) {
+        PaymentMethod nonCash = method != null ? method.splitNonCashMethod() : null;
+        return nonCash != null ? of(nonCash) : null;
+    }
+
+    /**
+     * Shu kanalga tushishi mumkin bo'lgan usullar (filtr uchun); SPLIT usullar — CASH da va o'z naqdsiz kanalida
+     * (CASH_AND_CARD — CARD, CASH_AND_TERMINAL — TERMINAL).
+     */
     public List<PaymentMethod> methods() {
         return Arrays.stream(PaymentMethod.values())
-            .filter(m -> of(m) == this || (m == PaymentMethod.CASH_AND_CARD && this == CARD))
+            .filter(m -> of(m) == this || splitNonCashChannel(m) == this)
             .toList();
     }
 
@@ -91,7 +101,7 @@ public enum PaymentChannel {
             return valueOf(key);
         } catch (IllegalArgumentException e) {
             PaymentMethod m = PaymentMethod.parseOrNull(key);
-            return m != null && m != PaymentMethod.CASH_AND_CARD && m != PaymentMethod.BANK ? of(m) : null;
+            return m != null && !m.isSplit() && m != PaymentMethod.BANK ? of(m) : null;
         }
     }
 }

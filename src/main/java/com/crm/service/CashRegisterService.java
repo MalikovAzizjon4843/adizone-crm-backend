@@ -1049,7 +1049,7 @@ public class CashRegisterService {
     /** Bitta tranzaksiyaning naqd/naqdsiz balanslar bo'yicha taqsimoti. */
     private record BucketAmounts(BigDecimal cash, BigDecimal nonCash) {}
 
-    /** CASH_AND_CARD uchun tekshirilgan qismlar; boshqa usullarda ikkalasi ham null. */
+    /** SPLIT usul (CASH_AND_CARD, CASH_AND_TERMINAL) uchun tekshirilgan qismlar; boshqa usullarda ikkalasi ham null. */
     private record SplitParts(BigDecimal cashPart, BigDecimal cardPart) {
         private static SplitParts none() {
             return new SplitParts(null, null);
@@ -1057,7 +1057,8 @@ public class CashRegisterService {
     }
 
     /**
-     * CASH_AND_CARD uchun summa taqsimotini tekshiradi.
+     * SPLIT usul uchun summa taqsimotini tekshiradi: {@code cardPart} — naqdsiz qism (CASH_AND_TERMINAL da terminal).
+     * CASH_AND_TERMINAL da ikkala qism ham {@code > 0} (0 bo'lsa — oddiy CASH yoki TERMINAL tanlanadi).
      * Boshqa usullar uchun yuborilgan qismlar e'tiborsiz qoldiriladi (null saqlanadi).
      */
     private static SplitParts validateParts(PaymentMethod method, BigDecimal amount,
@@ -1065,17 +1066,22 @@ public class CashRegisterService {
         if (method.getCashBucket() != PaymentMethod.CashBucket.SPLIT) {
             return SplitParts.none();
         }
+        String nonCash = method == PaymentMethod.CASH_AND_TERMINAL ? "terminal" : "karta";
         if (cashPart == null || cardPart == null) {
             throw new IllegalArgumentException(
-                "CASH_AND_CARD uchun naqd va karta summalari ko'rsatilishi shart");
+                method.name() + " uchun naqd va " + nonCash + " summalari ko'rsatilishi shart");
         }
         if (cashPart.signum() < 0 || cardPart.signum() < 0) {
             throw new IllegalArgumentException(
-                "Naqd va karta summalari manfiy bo'lishi mumkin emas");
+                "Naqd va " + nonCash + " summalari manfiy bo'lishi mumkin emas");
+        }
+        if (method.requiresPositiveParts() && (cashPart.signum() == 0 || cardPart.signum() == 0)) {
+            throw new IllegalArgumentException(
+                "Naqd va " + nonCash + " summalari noldan katta bo'lishi kerak");
         }
         if (cashPart.add(cardPart).compareTo(amount) != 0) {
             throw new IllegalArgumentException(
-                "Naqd va karta summalari yig'indisi kassaga tushadigan summaga teng "
+                "Naqd va " + nonCash + " summalari yig'indisi kassaga tushadigan summaga teng "
                     + "bo'lishi kerak: " + formatAmount(cashPart) + " + " + formatAmount(cardPart)
                     + " ≠ " + formatAmount(amount));
         }
@@ -1097,8 +1103,8 @@ public class CashRegisterService {
             case NON_CASH -> new BucketAmounts(BigDecimal.ZERO, amount);
             case SPLIT -> {
                 if (cashPart == null || cardPart == null) {
-                    log.warn("CASH_AND_CARD tranzaksiyasida summa taqsimoti yo'q (id={}), "
-                        + "butun summa naqd chelakka yozildi", txId);
+                    log.warn("{} tranzaksiyasida summa taqsimoti yo'q (id={}), "
+                        + "butun summa naqd chelakka yozildi", method, txId);
                     yield new BucketAmounts(amount, BigDecimal.ZERO);
                 }
                 yield new BucketAmounts(cashPart, cardPart);
@@ -1233,8 +1239,9 @@ public class CashRegisterService {
     }
 
     /**
-     * Guruh filtri {@link PaymentChannel#split} bilan bir xil: CASH_AND_CARD qatori CASH da (naqd
-     * qismi bor yoki qismsiz eski yozuv) va CARD da (karta qismi bor) ko'rinadi; usulsiz — CASH.
+     * Guruh filtri {@link PaymentChannel#split} bilan bir xil: SPLIT qatori CASH da (naqd qismi bor yoki qismsiz
+     * eski yozuv) va o'z naqdsiz kanalida (CASH_AND_CARD — CARD, CASH_AND_TERMINAL — TERMINAL; naqdsiz qismi bor)
+     * ko'rinadi; usulsiz — CASH.
      */
     private static Specification<CashTransaction> channelSpec(PaymentChannel channel) {
         if (channel == null) {
@@ -1244,8 +1251,9 @@ public class CashRegisterService {
             var method = root.<PaymentMethod>get("paymentMethod");
             var cashPart = root.<BigDecimal>get("cashPart");
             var cardPart = root.<BigDecimal>get("cardPart");
-            var split = cb.equal(method, PaymentMethod.CASH_AND_CARD);
+            var split = method.in(PaymentMethod.CASH_AND_CARD, PaymentMethod.CASH_AND_TERMINAL);
             var partsKnown = cb.and(cb.isNotNull(cashPart), cb.isNotNull(cardPart));
+            var nonCashPart = cb.and(partsKnown, cb.greaterThan(cardPart, BigDecimal.ZERO));
             return switch (channel) {
                 case CASH -> cb.or(
                     cb.isNull(method),
@@ -1253,7 +1261,10 @@ public class CashRegisterService {
                     cb.and(split, cb.or(cb.not(partsKnown), cb.greaterThan(cashPart, BigDecimal.ZERO))));
                 case CARD -> cb.or(
                     cb.equal(method, PaymentMethod.CARD),
-                    cb.and(split, partsKnown, cb.greaterThan(cardPart, BigDecimal.ZERO)));
+                    cb.and(cb.equal(method, PaymentMethod.CASH_AND_CARD), nonCashPart));
+                case TERMINAL -> cb.or(
+                    method.in(PaymentMethod.TERMINAL, PaymentMethod.BANK),
+                    cb.and(cb.equal(method, PaymentMethod.CASH_AND_TERMINAL), nonCashPart));
                 default -> method.in(channel.methods());
             };
         };
@@ -1376,7 +1387,11 @@ public class CashRegisterService {
         dto.setExamRegistrationId(t.getExamRegistrationId());
         dto.setRelatedTxId(t.getRelatedTxId());
         dto.setCashPart(t.getCashPart());
-        dto.setCardPart(t.getCardPart());
+        if (t.getPaymentMethod() == PaymentMethod.CASH_AND_TERMINAL) {
+            dto.setTerminalPart(t.getCardPart());
+        } else {
+            dto.setCardPart(t.getCardPart());
+        }
         dto.setChannelAmounts(channelAmounts(t));
         dto.setNote(t.getNote());
         dto.setStatus(t.getStatus());

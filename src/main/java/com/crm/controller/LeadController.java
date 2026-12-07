@@ -3,10 +3,12 @@ package com.crm.controller;
 import com.crm.dto.request.LeadAssignRequest;
 import com.crm.dto.request.LeadBulkAssignRequest;
 import com.crm.dto.request.LeadBulkDeleteRequest;
+import com.crm.dto.request.LeadBulkStatusRequest;
 import com.crm.dto.request.LeadAmountRequest;
 import com.crm.dto.request.LeadCommentRequest;
 import com.crm.dto.request.LeadConvertRequest;
 import com.crm.dto.request.LeadCreateRequest;
+import com.crm.dto.request.LeadFilter;
 import com.crm.dto.request.LeadNoteRequest;
 import com.crm.dto.request.LeadRequest;
 import com.crm.dto.request.LeadStatusRequest;
@@ -14,6 +16,7 @@ import com.crm.dto.response.ApiResponse;
 import com.crm.dto.response.LeadCommentResponse;
 import com.crm.dto.response.LeadBulkAssignResponse;
 import com.crm.dto.response.LeadBulkDeleteResponse;
+import com.crm.dto.response.LeadBulkStatusResponse;
 import com.crm.dto.response.LeadConvertResponse;
 import com.crm.dto.response.LeadOperatorResponse;
 import com.crm.dto.response.LeadResponse;
@@ -26,6 +29,7 @@ import com.crm.dto.response.PageResponse;
 import com.crm.dto.response.TaskResponse;
 import com.crm.service.LeadAccessService;
 import com.crm.service.LeadBulkAssignService;
+import com.crm.service.LeadBulkStatusService;
 import com.crm.service.LeadHardDeleteService;
 import com.crm.service.LeadService;
 import com.crm.service.LeadFeedService;
@@ -63,6 +67,7 @@ public class LeadController {
 
     private final LeadService leadService;
     private final LeadBulkAssignService leadBulkAssignService;
+    private final LeadBulkStatusService leadBulkStatusService;
     private final LeadTimelineService leadTimelineService;
     private final LeadFeedService leadFeedService;
     private final TaskService taskService;
@@ -91,34 +96,28 @@ public class LeadController {
                 "Lid yaratildi", leadService.createLeadByStaff(request)));
     }
 
+    /**
+     * Lidlar ro'yxati. Filtr — {@link LeadFilter} (kanban hisoblagichi va eksport bilan bir xil): {@code stages,
+     * categories, sources, assignees (+unassigned), createdBy, createdFrom/createdTo, tasks, amountMin/amountMax,
+     * phone, name, format (+none), rejectReasons (+none)}; ko'p qiymatlilari takrorlanuvchi parametr. Eski
+     * parametrlar ({@code status, search, assignedUserId, unassigned, fromDate, toDate, source, stageId}) ham ishlaydi.
+     */
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<LeadResponse>>> getAll(
             @RequestParam(name = "page", defaultValue = "0") int page,
             @RequestParam(name = "size", defaultValue = "20") int size,
-            @RequestParam(name = "status", required = false) String status,
-            @RequestParam(name = "search", required = false) String search,
-            @RequestParam(name = "assignedUserId", required = false) Long assignedUserId,
-            @RequestParam(name = "unassigned", required = false) Boolean unassigned,
-            @RequestParam(name = "fromDate", required = false) String fromDate,
-            @RequestParam(name = "toDate", required = false) String toDate,
-            @RequestParam(name = "source", required = false) String source,
-            @RequestParam(name = "stageId", required = false) List<Long> stageId) {
-        return ResponseEntity.ok(ApiResponse.success(
-                leadService.getAll(page, size, status, search, assignedUserId, unassigned, fromDate, toDate, source,
-                    stageId)));
+            @ModelAttribute LeadFilter filter) {
+        return ResponseEntity.ok(ApiResponse.success(leadService.getAll(page, size, filter)));
     }
 
     /**
      * Excel eksport. Doira {@code LeadService} da ({@link com.crm.service.LeadScope}): SA, ADMIN, SALES_HEAD — hammasi;
-     * SALES_MANAGER — faqat o'z lidlari ({@code operatorId} e'tiborga olinmaydi).
+     * SALES_MANAGER — faqat o'z lidlari ({@code operatorId} e'tiborga olinmaydi). Filtr — {@code GET /api/leads}
+     * bilan bir xil ({@link LeadFilter}); eski {@code operatorId} = {@code assignedUserId}.
      */
     @GetMapping("/export")
-    public ResponseEntity<byte[]> exportLeads(
-            @RequestParam(name = "fromDate", required = false) String fromDate,
-            @RequestParam(name = "toDate", required = false) String toDate,
-            @RequestParam(name = "status", required = false) String status,
-            @RequestParam(name = "operatorId", required = false) Long operatorId) {
-        byte[] xlsx = leadService.exportLeadsXlsx(fromDate, toDate, status, operatorId);
+    public ResponseEntity<byte[]> exportLeads(@ModelAttribute LeadFilter filter) {
+        byte[] xlsx = leadService.exportLeadsXlsx(filter);
         String filename = "lidlar_" + LocalDate.now() + ".xlsx";
 
         HttpHeaders headers = new HttpHeaders();
@@ -155,18 +154,12 @@ public class LeadController {
      * ham ochiq: javob uning o'z lidlari bilan cheklanadi.
      *
      * <p>Filtrlar ixtiyoriy va {@code GET /api/leads} bilan BIR XIL semantikada — ustun sonlari
-     * filtrli kanbanga mos keladi. Parametrsiz chaqiruv avvalgidek ishlaydi.
+     * filtrli kanbanga mos keladi ({@link LeadFilter}). {@code stages} / {@code stageId} / {@code categories} berilsa
+     * faqat shu ustunlar qaytadi. Parametrsiz chaqiruv avvalgidek ishlaydi.
      */
     @GetMapping("/kanban-stats")
-    public ResponseEntity<ApiResponse<LeadKanbanStatsResponse>> getKanbanStats(
-            @RequestParam(name = "search", required = false) String search,
-            @RequestParam(name = "assignedUserId", required = false) Long assignedUserId,
-            @RequestParam(name = "unassigned", required = false) Boolean unassigned,
-            @RequestParam(name = "fromDate", required = false) String fromDate,
-            @RequestParam(name = "toDate", required = false) String toDate,
-            @RequestParam(name = "source", required = false) String source) {
-        return ResponseEntity.ok(ApiResponse.success(
-                leadService.getKanbanStats(search, assignedUserId, unassigned, fromDate, toDate, source)));
+    public ResponseEntity<ApiResponse<LeadKanbanStatsResponse>> getKanbanStats(@ModelAttribute LeadFilter filter) {
+        return ResponseEntity.ok(ApiResponse.success(leadService.getKanbanStats(filter)));
     }
 
     /** Tayinlash ro'yxati uchun — ma'muriyat va sotuv bo'limi rahbari. */
@@ -209,6 +202,20 @@ public class LeadController {
     }
 
     /**
+     * Ommaviy bosqich o'zgartirish (sotuv rollari): {@code {leadIds: [1–200], status, amount?, rejectReasonId?,
+     * rejectComment?}}. Har lid alohida tranzaksiyada yagona {@link LeadService#updateStatus} mantig'i bilan; rad etish
+     * bosqichida sabab majburiy (so'rov darajasida 400). Javob — updated / skipped / failed. SALES_MANAGER — faqat
+     * o'z lidlari (begonasi {@code failed: lead.notFound}).
+     */
+    @PostMapping(value = "/bulk-status")
+    public ResponseEntity<ApiResponse<LeadBulkStatusResponse>> bulkStatus(
+            @RequestBody LeadBulkStatusRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+                "Bosqich yangilandi",
+                leadBulkStatusService.bulkStatus(request)));
+    }
+
+    /**
      * Lidni BUTUNLAY o'chirish (faqat SUPER_ADMIN; SecurityConfig da ham). Lid va unga bog'liq hamma narsa
      * ({@code docs/ops/lead-hard-delete.sql} bilan bir xil). O'quvchiga aylantirilgan / to'lovi bor lid — 409
      * ({@code lead.delete.converted}, {@code lead.delete.hasPayment}).
@@ -234,7 +241,9 @@ public class LeadController {
     /**
      * Bosqich summa talab qilsa, {@code amount} majburiy bo'ladi. Bosqich vazifa talab qilsa
      * ({@code requires_task}) va lidda ochiq vazifa bo'lmasa — {@code nextTask} majburiy
-     * (400 {@code lead.task.required}).
+     * (400 {@code lead.task.required}). Rad etish bosqichiga o'tishda {@code rejectReasonId} majburiy
+     * (400 {@code lead.rejectReason.required}), sabab {@code requiresComment} bo'lsa {@code rejectComment} ham (V95).
+     * Kanban drag ham shu endpoint.
      */
     @PatchMapping("/{id:\\d+}/status")
     public ResponseEntity<ApiResponse<LeadResponse>> updateStatus(
@@ -242,7 +251,9 @@ public class LeadController {
             @Valid @RequestBody LeadStatusRequest request) {
         return ResponseEntity.ok(ApiResponse.success(
                 "Status yangilandi",
-                leadService.updateStatus(id, request.getStatus(), request.getAmount(), request.getNextTask())));
+                leadService.updateStatus(id, request.getStatus(), request.getAmount(), request.getNextTask(),
+                        com.crm.service.LeadRejectInput.of(request.getRejectReasonId(), request.getRejectComment()),
+                        true)));
     }
 
     /**

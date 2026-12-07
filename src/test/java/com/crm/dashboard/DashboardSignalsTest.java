@@ -59,6 +59,7 @@ class DashboardSignalsTest extends AbstractBillingIT {
     @Autowired LeadStageService stageService;
     @Autowired LeadStageRepository stageRepo;
     @Autowired LeadRepository leadRepo;
+    @Autowired com.crm.repository.LeadRejectReasonRepository rejectReasonRepo;
     @Autowired LeadAssignmentRepository assignmentRepo;
     @Autowired TaskService taskService;
     @Autowired TaskRepository taskRepo;
@@ -222,7 +223,11 @@ class DashboardSignalsTest extends AbstractBillingIT {
 
         Long rejected = staffLead(null, null);
         clock.setDateTime(t("02.10.2026", 10, 0));
-        leadService.updateStatus(rejected, "REJECTED", null);
+        // V95: CRM da rad etish sababi majburiy
+        Long reasonId = rejectReasonRepo.findByIsActiveTrueOrderBySortOrderAscIdAsc().stream()
+            .filter(r -> !Boolean.TRUE.equals(r.getRequiresComment())).findFirst().orElseThrow().getId();
+        leadService.updateStatus(rejected, "REJECTED", null, null,
+            com.crm.service.LeadRejectInput.of(reasonId, null), true);
         assertThat(lead(rejected).getRejectedAt()).isEqualTo(t("02.10.2026", 10, 0));
         assertThat(lead(rejected).getContactedAt()).isNull();
     }

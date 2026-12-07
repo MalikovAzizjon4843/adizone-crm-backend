@@ -44,7 +44,7 @@ public class FinanceReportResponse {
      * Kassaga tushgan kirim to'lov usuli guruhlari bo'yicha (CASH, CARD, TERMINAL, ONLINE,
      * OTHER; eski BANK → TERMINAL): {@code cash_transactions} INCOME − bekor qilinganlari, sana — {@code transaction_date}.
      * Barcha kassa kirimi (imtihon to'lovi, qo'lda kirim ham) — {@code totalIncome} (faqat
-     * o'quvchi to'lovlari) bilan teng bo'lishi shart emas. CASH_AND_CARD qismlari CASH/CARD ga.
+     * o'quvchi to'lovlari) bilan teng bo'lishi shart emas. CASH_AND_CARD qismlari CASH/CARD ga, CASH_AND_TERMINAL — CASH/TERMINAL ga.
      */
     private Map<String, BigDecimal> incomeByMethod;
     /** Kassadan chiqim guruhlar bo'yicha: EXPENSE (xarajat, oylik) − bekor qilinganlari. */
