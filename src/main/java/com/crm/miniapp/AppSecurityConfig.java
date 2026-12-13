@@ -1,5 +1,6 @@
 package com.crm.miniapp;
 
+import com.crm.audit.HttpAuditFilter;
 import com.crm.config.Messages;
 import com.crm.exception.ErrorResponse;
 import com.crm.repository.AppIdentityRepository;
@@ -45,7 +46,8 @@ public class AppSecurityConfig {
                                                       AppIdentityRepository identityRepository,
                                                       UserRepository userRepository,
                                                       ObjectMapper objectMapper,
-                                                      Messages messages) throws Exception {
+                                                      Messages messages,
+                                                      HttpAuditFilter httpAuditFilter) throws Exception {
         http
             .securityMatcher(PATH)
             .csrf(AbstractHttpConfigurer::disable)
@@ -65,7 +67,9 @@ public class AppSecurityConfig {
                 .accessDeniedHandler((req, res, e) ->
                     write(res, HttpStatus.FORBIDDEN, "app.forbidden", objectMapper, messages)))
             .addFilterBefore(new AppJwtFilter(jwtService, identityRepository, userRepository),
-                UsernamePasswordAuthenticationFilter.class);
+                UsernamePasswordAuthenticationFilter.class)
+            // Umumiy HTTP audit (V99): Mini App'dagi o'zgartiruvchi so'rovlar (istisnolar — AuditProperties)
+            .addFilterAfter(httpAuditFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 

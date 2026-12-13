@@ -1,6 +1,8 @@
 package com.crm.billing;
 
 import com.crm.audit.AuditAction;
+import com.crm.audit.AuditContext;
+import com.crm.audit.AuditDiff;
 import com.crm.audit.Audited;
 import com.crm.dto.request.RefundPayoutRequest;
 import com.crm.dto.response.RefundPayoutResponse;
@@ -23,7 +25,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * O'quvchiga pul qaytarish — {@code REFUND_PAYOUT} (§13 #24 qarori, v2 da).
@@ -105,6 +109,18 @@ public class RefundPayoutService {
             .build());
 
         BillingSnapshot after = snapshotService.refresh(sg);
+        // Audit: qaytarish tafsiloti (summa, usul, naqd/karta qismlari, kassa, guruh, sabab, balans)
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("amount", r.getAmount());
+        audit.put("paymentMethod", method);
+        audit.put("cashPart", r.getCashPart());
+        audit.put("cardPart", r.getCardPart());
+        audit.put("cashRegister", register.getName());
+        audit.put("group", sg.getGroup() != null ? sg.getGroup().getGroupName() : null);
+        audit.put("reason", reason);
+        audit.put("cashTransactionId", cash.getId());
+        AuditDiff.created(audit);
+        AuditContext.change("balance", balance, after.balance());
         return RefundPayoutResponse.builder()
             .studentId(student.getId())
             .studentName(student.getFirstName() + " " + student.getLastName())

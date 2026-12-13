@@ -1,6 +1,7 @@
 package com.crm.billing;
 
 import com.crm.audit.AuditContext;
+import com.crm.audit.AuditDiff;
 import com.crm.dto.request.PaymentRequest;
 import com.crm.dto.response.BillingLineDto;
 import com.crm.entity.BalanceTransaction;
@@ -42,7 +43,9 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 /**
@@ -242,6 +245,31 @@ public class PaymentBookingService {
         return new Booked(payment, written, after, plan.warnings(), plan.planHash(), false);
     }
 
+    /**
+     * Audit uchun to'lovning odam o'qiydigan tafsiloti: summa, usul, naqd/terminal qismlari, chegirma, balansdan,
+     * davr, chek raqami, guruh, kassa. Qabul qilishda {@code null → qiymat}, bekor qilishda {@code qiymat → null}.
+     */
+    public static Map<String, Object> auditState(Payment p) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("receiptNumber", p.getReceiptNumber());
+        m.put("amount", p.getAmount());
+        m.put("paymentMethod", p.getPaymentMethod());
+        m.put("cashAmount", p.getCashAmount());
+        m.put("splitCashPart", p.getSplitCashPart());
+        m.put("splitTerminalPart", p.getSplitTerminalPart());
+        m.put("discountAmount", p.getDiscountAmount());
+        m.put("bonusDiscount", p.getBonusDiscount());
+        m.put("balanceUsed", p.getBalanceUsed());
+        m.put("payableAmount", p.getPayableAmount());
+        m.put("paymentDate", p.getPaymentDate());
+        m.put("periodStart", p.getPeriodStart());
+        m.put("periodEnd", p.getPeriodEnd());
+        m.put("group", p.getGroup() != null ? p.getGroup().getGroupName() : null);
+        m.put("cashRegister", p.getCashRegister() != null ? p.getCashRegister().getName() : null);
+        m.put("description", p.getDescription());
+        return m;
+    }
+
     private Booked replayIfExists(String key, String fingerprint) {
         if (key == null) {
             return null;
@@ -342,9 +370,12 @@ public class PaymentBookingService {
             warnings.add("cash.incomeNotFound");
         }
 
-        // Audit (@Audited PaymentService.cancelPayment): eski → yangi qiymatlar
+        // Audit (@Audited PaymentService.cancelPayment): eski → yangi qiymatlar; bekor qilingan to'lov
+        // tafsiloti (summa, usul, naqd/terminal qismlari, davr, chek) — "qiymat → bo'sh"
         AuditContext.change("status", payment.getStatus(), PaymentStatus.CANCELLED);
         AuditContext.change("cancelReason", payment.getCancelReason(), why);
+        AuditDiff.removed(auditState(payment));
+        AuditContext.change("reversedLedgerLines", null, reversals.size());
         payment.setStatus(PaymentStatus.CANCELLED);
         payment.setCancelledAt(LocalDateTime.now(billingClock));
         payment.setCancelledBy(currentUser());

@@ -3,6 +3,7 @@ package com.crm.service;
 import com.crm.billing.LessonChargeService;
 
 import com.crm.audit.AuditAction;
+import com.crm.audit.AuditContext;
 import com.crm.audit.Audited;
 import com.crm.dto.request.AttendanceRequest;
 import com.crm.dto.response.AbsenceNoticeResponse;
@@ -96,6 +97,7 @@ public class AttendanceService {
         }
 
         List<AttendanceResponse> results = new ArrayList<>();
+        AuditContext.label(group.getGroupName() + " — " + date);
 
         for (AttendanceRequest.StudentAttendanceItem item : request.getAttendances()) {
             // Holati yo'q element o'tkazib yuboriladi (avval PRESENT deb yozilardi — "belgilanmagan"
@@ -146,6 +148,9 @@ public class AttendanceService {
 
             Attendance saved = attendanceRepository.save(attendance);
             results.add(toResponse(saved));
+            // Audit: o'quvchi bo'yicha holat eski → yangi ("Ism Familiya (#id)"); o'zgarmaganlari yozilmaydi
+            AuditContext.change(student.getFirstName() + " " + student.getLastName() + " (#" + student.getId() + ")",
+                previousStatus, saved.getStatus());
 
             // Billing v2 (§6.9): PER_LESSON ledger — davomat holatidan idempotent
             lessonChargeService.sync(saved);

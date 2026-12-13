@@ -1,6 +1,7 @@
 package com.crm.service;
 
 import com.crm.audit.AuditAction;
+import com.crm.audit.AuditContext;
 import com.crm.audit.Audited;
 import com.crm.billing.BillingLocks;
 import com.crm.dto.request.CashHandoverRequests;
@@ -161,6 +162,15 @@ public class CashHandoverService {
             .expectedOut(l.getExpectedOut())
             .expectedNet(l.getExpectedNet())
             .build()).toList());
+        // Audit: topshirish tafsiloti
+        AuditContext.label(register.getName() + " — " + h.getBusinessDate());
+        AuditContext.change("handoverId", null, h.getId());
+        AuditContext.change("status", null, h.getStatus());
+        AuditContext.change("businessDate", null, h.getBusinessDate());
+        AuditContext.change("expectedCash", null, h.getExpectedCash());
+        AuditContext.change("declaredCash", null, h.getDeclaredCash());
+        AuditContext.change("floatAmount", null, h.getFloatAmount());
+        AuditContext.change("note", null, h.getNote());
         return toDto(h);
     }
 
@@ -221,6 +231,15 @@ public class CashHandoverService {
         }
         lineRepository.saveAll(lines.values());
 
+        // Audit: holat, sanalgan naqd, farq, qaysi kassaga
+        AuditContext.label(admin.getName() + " → " + director.getName() + " — " + h.getBusinessDate());
+        AuditContext.change("status", h.getStatus(), CashHandoverStatus.ACCEPTED);
+        AuditContext.change("expectedCash", null, h.getExpectedCash());
+        AuditContext.change("declaredCash", null, h.getDeclaredCash());
+        AuditContext.change("countedCash", h.getCountedCash(), counted);
+        AuditContext.change("cashDiff", h.getCashDiff(), diff);
+        AuditContext.change("targetCashRegister", null, director.getName());
+        AuditContext.change("diffNote", h.getDiffNote(), trim(request.getDiffNote()));
         h.setStatus(CashHandoverStatus.ACCEPTED);
         h.setTargetCashRegisterId(director.getId());
         h.setCountedCash(counted);
@@ -247,6 +266,10 @@ public class CashHandoverService {
             throw new ConflictException("cash.handover.notSubmitted", h.getStatus());
         }
         transactionRepository.releaseHandover(h.getId());
+        AuditContext.label("Topshirish #" + h.getId() + " — " + h.getBusinessDate());
+        AuditContext.change("status", h.getStatus(), CashHandoverStatus.REJECTED);
+        AuditContext.change("declaredCash", null, h.getDeclaredCash());
+        AuditContext.change("rejectReason", h.getRejectReason(), reason);
         h.setStatus(CashHandoverStatus.REJECTED);
         h.setRejectReason(reason);
         h.setDecidedBy(access.currentUserId());

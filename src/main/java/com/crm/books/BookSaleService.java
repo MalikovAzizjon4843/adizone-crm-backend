@@ -1,6 +1,7 @@
 package com.crm.books;
 
 import com.crm.audit.AuditAction;
+import com.crm.audit.AuditContext;
 import com.crm.audit.Audited;
 import com.crm.billing.BillingStatusService;
 import com.crm.billing.ReceiptNumberService;
@@ -158,7 +159,30 @@ public class BookSaleService {
             "Kitob sotuvi", "Chek " + receipt, today, r.cashPart(), r.cardPart(), null, CashCategories.BOOK_SALE);
         tx.setBookSaleId(sale.getId());
         sale.setCashTransactionId(tx.getId());
+        auditSale(sale, student, register, cart, items);
         return toDto(saleRepository.save(sale), access.isUnrestricted(), false);
+    }
+
+    /** Audit: chek, xaridor, summa, to'lov qismlari va savat ("Kitob × 2"). */
+    private static void auditSale(BookSale sale, Student student, CashRegister register,
+                                  Map<Long, Integer> cart, Map<Long, BookItem> items) {
+        String buyer = student != null
+            ? student.getFirstName() + " " + student.getLastName() + " (#" + student.getId() + ")"
+            : sale.getBuyerName();
+        AuditContext.label("Chek " + sale.getReceiptNumber() + " — " + buyer);
+        List<String> lines = new java.util.ArrayList<>();
+        cart.forEach((id, qty) -> lines.add(items.get(id).getTitle() + " × " + qty));
+        AuditContext.change("receiptNumber", null, sale.getReceiptNumber());
+        AuditContext.change("buyer", null, buyer);
+        AuditContext.change("buyerPhone", null, sale.getBuyerPhone());
+        AuditContext.change("totalAmount", null, sale.getTotalAmount());
+        AuditContext.change("paymentMethod", null, sale.getPaymentMethod());
+        AuditContext.change("cashPart", null, sale.getCashPart());
+        AuditContext.change("cardPart", null, sale.getCardPart());
+        AuditContext.change("cashRegister", null, register.getName());
+        AuditContext.change("saleDate", null, sale.getSaleDate());
+        AuditContext.change("lines", null, String.join(", ", lines));
+        AuditContext.change("cashTransactionId", null, sale.getCashTransactionId());
     }
 
     private SaleDto replay(BookSale sale, SaleRequest r) {

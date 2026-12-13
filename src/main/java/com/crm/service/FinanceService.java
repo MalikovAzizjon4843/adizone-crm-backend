@@ -1,5 +1,8 @@
 package com.crm.service;
 
+import com.crm.audit.AuditAction;
+import com.crm.audit.AuditDiff;
+import com.crm.audit.Audited;
 import com.crm.dto.request.ExpenseRequest;
 import com.crm.dto.response.ExpenseResponse;
 import com.crm.dto.response.FinanceReportResponse;
@@ -97,6 +100,9 @@ public class FinanceService {
      * kamomad ...) — bu yerdan emas.
      */
     @Transactional
+    @Audited(action = AuditAction.CREATE, entity = "Expense",
+        summary = "'Xarajat yozildi: ' + #result.title + ', ' + #result.amount",
+        entityId = "#result.id", label = "#result.title")
     public ExpenseResponse createExpense(ExpenseRequest request) {
         datePolicy.check(request.getExpenseDate());     // kelajak — 400, o'tgan — faqat SA
         String code = CashCategoryService.normalize(request.getCategory());
@@ -143,6 +149,22 @@ public class FinanceService {
             saved.setCashRegister(cashTx.getCashRegister());
             saved = expenseRepository.save(saved);
         }
+
+        // Audit: xarajat tafsiloti (null → qiymat)
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("title", saved.getTitle());
+        audit.put("category", category.getName());
+        audit.put("amount", saved.getAmount());
+        audit.put("expenseDate", saved.getExpenseDate());
+        audit.put("cashRegister", saved.getCashRegister() != null ? saved.getCashRegister().getName() : null);
+        audit.put("paymentMethod", register != null ? resolveCashPaymentMethod(request.getPaymentMethodForCash()) : null);
+        audit.put("cashPart", request.getCashPart());
+        audit.put("cardPart", request.getCardPart());
+        audit.put("teacher", saved.getTeacher() != null
+            ? saved.getTeacher().getFirstName() + " " + saved.getTeacher().getLastName() : null);
+        audit.put("description", saved.getDescription());
+        audit.put("notes", saved.getNotes());
+        AuditDiff.created(audit);
 
         return toResponse(saved, Map.of(category.getCode(), category));
     }

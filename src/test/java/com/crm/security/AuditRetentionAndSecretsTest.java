@@ -12,7 +12,7 @@ import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-/** Q14: audit saqlash muddati (moliya 365, qolgani 180); bo'sh Telegram tokeni — xatosiz o'chiq. */
+/** Audit saqlash muddati (2026-12-13: moliyaviy — abadiy, qolgani 365); bo'sh Telegram tokeni — xatosiz o'chiq. */
 class AuditRetentionAndSecretsTest extends Phase5ItBase {
 
     private static final LocalDate TODAY = LocalDate.of(2026, 10, 2);
@@ -26,21 +26,25 @@ class AuditRetentionAndSecretsTest extends Phase5ItBase {
     }
 
     @Test
-    void financialKept365_regularKept180() {
+    void financialKeptForever_regularKept365() {
         log("lead-100", "CREATE", "Lead", 100);
         log("lead-200", "STATUS_CHANGE", "Lead", 200);
-        log("login-190", "LOGIN_FAILED", null, 190);          // entity_type NULL — oddiy
-        log("payment-200", "PAYMENT", "Payment", 200);
-        log("payment-400", "PAYMENT", "Payment", 400);
-        log("refund-300", "REFUND", "Student", 300);          // amal bo'yicha moliyaviy
-        log("payroll-300", "UPDATE", "Payroll", 300);         // obyekt bo'yicha moliyaviy
-        log("balance-370", "UPDATE", "Balance", 370);
-        log("student-300", "UPDATE", "Student", 300);         // o'quvchi tahriri — oddiy
+        log("lead-400", "STATUS_CHANGE", "Lead", 400);        // oddiy, 365 dan eski — o'chadi
+        log("login-370", "LOGIN_FAILED", null, 370);          // entity_type NULL — oddiy, o'chadi
+        log("student-300", "UPDATE", "Student", 300);         // o'quvchi tahriri — oddiy, qoladi
+        log("payment-2000", "PAYMENT", "Payment", 2000);      // moliyaviy — abadiy
+        log("refund-900", "REFUND", "Student", 900);          // amal bo'yicha moliyaviy
+        log("payroll-800", "UPDATE", "Payroll", 800);         // obyekt bo'yicha moliyaviy
+        log("cash-700", "UPDATE", "CashTransaction", 700);
+        log("expense-600", "CREATE", "Expense", 600);
+        log("bonus-500", "UPDATE", "BonusPenalty", 500);
+        log("handover-450", "UPDATE", "CashHandover", 450);
 
         retentionJob.purge(TODAY);
 
         List<String> left = jdbc.queryForList("SELECT summary FROM audit_logs ORDER BY summary", String.class);
-        assertThat(left).containsExactly("lead-100", "payment-200", "payroll-300", "refund-300");
+        assertThat(left).containsExactly("bonus-500", "cash-700", "expense-600", "handover-450", "lead-100",
+            "lead-200", "payment-2000", "payroll-800", "refund-900", "student-300");
     }
 
     @Test

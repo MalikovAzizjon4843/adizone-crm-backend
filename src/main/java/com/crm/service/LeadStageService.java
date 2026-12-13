@@ -82,7 +82,7 @@ public class LeadStageService {
     @Audited(action = AuditAction.CREATE, entity = "LeadStage",
         summary = "'Yangi bosqich: ' + #result.nameUz",
         entityId = "#result.id",
-        label = "#result.code")
+        label = "#result.nameUz")
     public LeadStageResponse create(LeadStageRequest request) {
         String color = requireColor(request.getColor());
         // Yangi bosqich doim OPEN: yakuniy turlar bittadan bo'lishi kerak.
@@ -104,6 +104,16 @@ public class LeadStageService {
             .category(requireCategory(StageKind.OPEN, request.getCategory()))
             .build();
         LeadStage saved = leadStageRepository.save(stage);
+        AuditContext.change("code", null, saved.getCode());
+        AuditContext.change("nameUz", null, saved.getNameUz());
+        AuditContext.change("nameRu", null, saved.getNameRu());
+        AuditContext.change("color", null, saved.getColor());
+        AuditContext.change("sortOrder", null, saved.getSortOrder());
+        AuditContext.change("category", null, saved.getCategory());
+        AuditContext.change("funnelStep", null, saved.getFunnelStep());
+        AuditContext.change("requiresAmount", null, saved.getRequiresAmount());
+        AuditContext.change("requiresTask", null, saved.getRequiresTask());
+        AuditContext.change("isActive", null, saved.getIsActive());
         invalidateCache();
         return toResponse(saved);
     }
@@ -118,7 +128,7 @@ public class LeadStageService {
     @Audited(action = AuditAction.UPDATE, entity = "LeadStage",
         summary = "'Bosqich tahrirlandi: ' + #result.nameUz",
         entityId = "#result.id",
-        label = "#result.code")
+        label = "#result.nameUz")
     public LeadStageResponse update(Long id, LeadStageRequest request) {
         LeadStage stage = getOrThrow(id);
         String color = requireColor(request.getColor());
@@ -176,8 +186,10 @@ public class LeadStageService {
             throw new BadRequestException(messages.get("leadStage.delete.hasLeads", leads));
         }
 
-        AuditContext.label(stage.getCode());
+        AuditContext.label(stage.getNameUz() + " (" + stage.getCode() + ")");
         AuditContext.summary("Bosqich o'chirildi: " + stage.getNameUz());
+        AuditContext.change("nameUz", stage.getNameUz(), null);
+        AuditContext.change("category", stage.getCategory(), null);
         leadStageRepository.delete(stage);
         invalidateCache();
     }

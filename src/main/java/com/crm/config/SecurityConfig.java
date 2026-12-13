@@ -1,6 +1,7 @@
 package com.crm.config;
 
 import com.crm.security.CustomUserDetailsService;
+import com.crm.audit.HttpAuditFilter;
 import com.crm.security.jwt.JwtAuthenticationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.crm.dto.response.ApiResponse;
@@ -94,6 +95,8 @@ public class SecurityConfig {
         new AntPathRequestMatcher("/api/cash-registers/*/transactions/**", "DELETE"));
 
     private final JwtAuthenticationFilter jwtAuthFilter;
+    /** Umumiy HTTP audit (V99) — autentifikatsiyadan keyin: foydalanuvchi ma'lum, URL qoidasi rad etgan 403 ham. */
+    private final HttpAuditFilter httpAuditFilter;
     private final CustomUserDetailsService userDetailsService;
     private final ObjectMapper objectMapper;
     private final MessageSource messageSource;
@@ -276,9 +279,9 @@ public class SecurityConfig {
                 .requestMatchers("/api/marketing/**")
                     .hasAnyRole("SUPER_ADMIN", "ADMIN")
                 // Audit: obyekt tarixi — ma'muriyat, umumiy jurnal — faqat SUPER_ADMIN
-                .requestMatchers(HttpMethod.GET, "/api/audit-logs/entity/**")
+                .requestMatchers(HttpMethod.GET, "/api/audit-logs/entity/**", "/api/audit/entity/**")
                     .hasAnyRole("SUPER_ADMIN", "ADMIN")
-                .requestMatchers("/api/audit-logs", "/api/audit-logs/**")
+                .requestMatchers("/api/audit-logs", "/api/audit-logs/**", "/api/audit", "/api/audit/**")
                     .hasRole("SUPER_ADMIN")
 
                 // Ta'tillar (leaves-exams-contracts §1): ariza, o'z arizalari, bekor qilish,
@@ -384,7 +387,8 @@ public class SecurityConfig {
             )
             .sessionManagement(sess -> sess.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
             .authenticationProvider(authenticationProvider())
-            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class);
+            .addFilterBefore(jwtAuthFilter, UsernamePasswordAuthenticationFilter.class)
+            .addFilterAfter(httpAuditFilter, UsernamePasswordAuthenticationFilter.class);
 
         return http.build();
     }

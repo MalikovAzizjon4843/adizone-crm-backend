@@ -10,6 +10,129 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-13, 4-qism): deyarli har bir API audit qilinadi — umumiy HTTP audit qatlami, `/api/audit` filtrlari, facets, eksport (V99)
+
+**Qamrov (diagnoz, o'zgarishdan oldin).** 577 endpoint, ulardan 277 tasi o'zgartiruvchi (POST/PUT/PATCH/DELETE).
+`@Audited` bilan faqat 102 tasi (≈ 37 %) qamralgan edi, `changes` (eski → yangi) esa 28 metodda yozilardi.
+Butunlay auditsiz qolgan modullar: calls (15), admin/billing (9), teachers (8), meta (7), homework (6), parents (6),
+bonus-penalties (5), chat (4), akademik ma'lumotnomalar (classes / sections / subjects / timetable / classrooms /
+courses / study-levels / holidays / salary-rules / promotions), cash-categories, expenses (2 yo'l).
+To'lov (`POST /api/payments`) yozuvida summa / usul / chek tafsiloti yo'q edi.
+Eksport / yuklab olish GET'lari (15 ta) umuman audit qilinmasdi: o'quvchi, o'qituvchi, lid eksporti, kassa
+eksporti, shartnoma PDF / print, import shablonlari, billing migratsiya xlsx.
+
+**Hozir:**
+- O'zgartiruvchi so'rovlarning 254 / 277 tasi (≈ 92 %) avtomatik yoziladi. Qolgan 23 tasi ataylab istisno
+  qilingan (pastda).
+- Barcha eksport GET'lari `action = EXPORT` bilan yoziladi.
+- `changes` quyidagi amallarda yoziladi:
+  - to'lov qabul / bekor / qaytarish;
+  - kassa kirim / chiqim / o'tkazma / topshirish (topshirish, qabul, rad);
+  - xarajat;
+  - oylik tasdiq / to'lov, bonus / jarima;
+  - guruh yaratish / tahrirlash (jadval va tugash sanasi bilan) / o'chirish;
+  - o'quvchi yaratish / tahrirlash / o'chirish;
+  - davomat (har o'quvchi bo'yicha eski → yangi holat);
+  - foydalanuvchi yaratish / tahrirlash / rol / faollik;
+  - sozlamalar;
+  - lid bosqichlari (yaratish / tahrir / o'chirish) va rad etish sabablari;
+  - kitob sotuvi (chek, xaridor, savat, to'lov qismlari).
+
+**Mexanizm** (`audit/`):
+- `HttpAuditFilter` uchala xavfsizlik zanjirining (admin, `/api/app/**`, qo'ng'iroq qurilmasi) ichida turadi,
+  autentifikatsiyadan keyin. Shuning uchun foydalanuvchi ma'lum bo'ladi, URL qoidasi rad etgan 403 ham yoziladi.
+- So'rov davomida `@Audited` yozuvlari `HttpAuditScope` ga yig'iladi. Bunday yozuv bo'lsa, HTTP maydonlari
+  o'shanga qo'shiladi va alohida HTTP yozuvi yaratilmaydi (dublikat yo'q).
+- `@Audited` yozuvi bo'lmasa, `source = HTTP` yozuvi yaratiladi:
+  - modul va amal metod hamda yo'ldan aniqlanadi (`HttpAuditClassifier`);
+  - obyekt (`entityType` / `entityId`) yo'ldagi oxirgi raqamli o'zgaruvchidan olinadi;
+  - `summary` = `"POST /api/x/{id} — 201"`.
+- Muvaffaqiyatsiz so'rovlar (4xx / 5xx) `success = false` bilan yoziladi. Xato kodi va xabari `request_summary.error`
+  ga tushadi; `@Valid` xatosida kod `validation` bo'ladi va maydon nomlari keltiriladi.
+- **401 yozilmaydi** (muddati o'tgan token, anonim skanerlar).
+- Yozuv **asinxron, alohida tranzaksiyada** saqlanadi (`AuditRecorder`, `@Async` + `REQUIRES_NEW`).
+  Tayyorlashdagi har qanday xato yutiladi va faqat metod, yo'l va xato turi bilan log qilinadi. So'rov buzilmaydi.
+
+**`request_summary`** (JSON, ≤ `app.audit.summary-max-bytes` = 2048 bayt) tarkibi:
+- `{params, body, files, error}`. Sig'masa, qiymatlar qisqartiriladi, oxirida faqat kalitlar qoladi.
+- Maskalanadi (`***`):
+  - `password`, `token`, `secret`, `otp`, `passport`, `authorization`, `apiKey`, `cardNumber`, `cvv`, `pinfl`,
+    `initData`, `signature`, `cookie`, `session`, `credential`;
+  - aniq nomlar: `pin`, `code`, `card`, `pan`, `hash`, `key`;
+  - `…Pin` / `…SmsCode` bilan tugaydigan nomlar;
+  - JWT (`eyJ…`) yoki `Bearer …` ko'rinishidagi istalgan qiymat.
+- Domen kodlari (`stageCode`, `categoryCode`) ochiq qoladi.
+- Fayl yuklashda faqat maydon, fayl nomi va hajmi yoziladi; mazmuni o'qilmaydi.
+
+**Istisnolar** (`app.audit.exclude-paths`; `"GET /yo'l"` ko'rinishida metod bilan ham berish mumkin):
+
+| Yo'l | Sabab |
+|---|---|
+| `/api/calls/app/sync`, `/heartbeat`, `/requests/*/ack`, `/calls/*/recording` | Qo'ng'iroq qurilmasi har bir necha daqiqada chaqiradi. Natija o'z jadvallarida (`call_sync_runs`, `calls`) |
+| `/api/meta/webhook`, `/api/telegram/webhook` | Tashqi tizim chaqiradi, foydalanuvchi yo'q. Lid / xabar o'z jadvalida |
+| `/api/auth/refresh`, `/api/app/auth` | Har sahifa ochilganda yoki token yangilanganda. Muvaffaqiyatsiz login esa `LOGIN_FAILED` sifatida yoziladi |
+| `/api/notices/*/read`, `/read-all`, `/api/notifications/*/read`, `/read-all`, `/api/app/notices/*/read`, `/api/app/chats/*/read` | "O'qildi" belgisi — ko'p va ahamiyatsiz |
+| `/api/users/me/onboarding/**` | UI yo'riqnomasi holati |
+| `/api/payments/preview`, `/students/*/freeze/preview`, `/groups/*/promote/preview`, `/leads/import/preview`, `/students/import/validate`, `/exams/*/calculate-payment`, `/admin/billing/held/*/preview` | Faqat hisob-kitob, hech narsa o'zgarmaydi (POST — body uchun) |
+| `GET /api/files/**`, `GET /api/calls/download/**`, `GET /api/calls/version` | Rasm / APK statikasi |
+
+Eksport sifatida yoziladigan GET'lar (`app.audit.export-paths`): `/api/**/export`, `/api/**/export/**`,
+`/api/**/*.xlsx|*.csv|*.pdf`, `/api/**/pdf`, `/print`, `/excel`, `/download`, `/api/import/template/**`,
+`/api/students/import/template`.
+
+**Migratsiya** `V99__audit_http_layer.sql` (V98 dan keyin, qo'lda, idempotent, `BEGIN/COMMIT`):
+- `audit_logs` ga `source VARCHAR(20)`, `module VARCHAR(40)`, `http_method VARCHAR(10)`, `path VARCHAR(255)`,
+  `status_code INT`, `success BOOLEAN`, `duration_ms BIGINT`, `request_summary TEXT` qo'shiladi (`IF NOT EXISTS`).
+- Indekslar: `created_at`, `user_id`, `(entity_type, entity_id)`, `action`, `module`, `success`, `source`, hamda
+  qisman `(created_at) WHERE source = 'HTTP'` (retention uchun).
+- Eski yozuvlar o'zgarmaydi: `source / module / success = NULL`. API ularni mos ravishda `ANNOTATION`,
+  `entityType` dan olingan modul va `true` deb ko'rsatadi.
+
+**Saqlash muddati** (`AuditRetentionJob`, har kuni 03:30):
+- `source = HTTP` yozuvlari `app.audit.http-retention-days` (standart 365, `0` — o'chmaydi) dan eski bo'lsa o'chiriladi.
+- ANNOTATION yozuvlari (2026-12-13 dan; avval Q14: 180 / 365):
+  - oddiylari `app.audit.retention-days` = **365** (`APP_AUDIT_RETENTION_DAYS`);
+  - moliyaviylari `app.audit.financial-retention-days` = **0 — abadiy** (`APP_AUDIT_FINANCIAL_RETENTION_DAYS`).
+    Moliyaviy deganda amal `PAYMENT / PAYMENT_CANCEL / REFUND` yoki obyekt `Payment, Payroll, CashRegister,
+    CashTransaction, CashHandover, Balance, BonusPenalty, SalaryRule, Expense, Income, ExamRegistration,
+    BookSale, BookReceipt` tushuniladi.
+- HTTP yozuvlariga oddiy / moliyaviy qoidalar tegmaydi, ular faqat `http-retention-days` bo'yicha o'chadi.
+
+**Endpointlar** (`controller/AuditLogController.java`; `/api/audit` = `/api/audit-logs`, eski yo'l saqlangan)
+
+| Metod | Yo'l | Rol | Izoh |
+|---|---|---|---|
+| GET | `/api/audit` | SA | Filtrlar (hammasi ixtiyoriy). Ro'yxatlar ko'p qiymatli (`module=a&module=b`): ichida OR, o'zaro AND. Filtrlar: `module[]`, `action[]`, `userId[]`, `role[]`, `source` (ANNOTATION — eski NULL ham; HTTP), `httpMethod[]`, `success` (true — eski NULL ham), `statusCode`, `entityType`, `entityId`, `from` / `to` (`yyyy-MM-dd`), `q` (summary, obyekt nomi, login, yo'l). `page`, `size ≤ 200`. Yangidan eskiga |
+| GET | `/api/audit/facets?from=&to=` | SA | Standart — oxirgi 30 kun; `from > to` → 400. `{from, to, modules[], actions[], users[], roles[], sources[], httpMethods[], success[]}`, har element `{value, label, count}`, soni bo'yicha kamayish. Modul eski yozuvlarda `entityType` dan olinadi |
+| GET | `/api/audit/export?format=csv\|xlsx&<filtrlar>` | SA | CSV: UTF-8 BOM, `;` emas `,`, formula-injection himoyasi. XLSX — oqimli. Ko'pi bilan `app.audit.export-max-rows` (50 000) qator. O'zi ham `EXPORT` sifatida yoziladi |
+| GET | `/api/audit/entity/{entityType}/{entityId}` | SA, ADMIN | Obyekt tarixi. Endi rad etilgan urinishlar (`success = false`) ko'rsatilmaydi |
+| GET | `/api/audit/filters` | SA | Eski dropdown (actions, entityTypes) |
+
+`AuditLogResponse` ga yangi maydonlar qo'shildi: `source`, `module`, `httpMethod`, `path`, `statusCode`,
+`success`, `durationMs`, `request` (parse qilingan `request_summary`), `userAgent`.
+
+**Xavf va kuzatuv:**
+- **Hajm.** Kuniga ~2–5 ming o'zgartiruvchi so'rov bo'lsa: ~0.7–1.8 mln qator / yil, `request_summary` bilan
+  ~1–2 KB / qator, ya'ni ~1–3 GB / yil. 365 kunlik retention buni chegaralaydi.
+- **Asinxron navbat** (2026-12-13 dan chegaralangan). `AuditRecorder` o'z hovuzida ishlaydi:
+  - `app.audit.async-core-threads` = 2, `async-max-threads` = 4, `async-queue-capacity` = 10000;
+  - navbat to'lsa yozuv **tashlanadi** — so'rov kutmaydi va buzilmaydi;
+  - tashlangan yozuvlar `crm.audit.records.dropped` (actuator metrikasi) da sanaladi, WARN log ≤ 1 marta / 10 s
+    (sirsiz, faqat sonlar);
+  - navbat hajmi — `crm.audit.queue.size`.
+  Spring `Executor` bean'i emas: Boot'ning umumiy `applicationTaskExecutor` i o'zgarmaydi.
+- **Indekslar.** Katta prod jadvalda indekslarni `CREATE INDEX CONCURRENTLY` bilan (tranzaksiyasiz) yaratish
+  mumkin. Variant V99 izohlarida berilgan.
+
+**Muzlatilganlarda "Muddati o'tgan" (diagnoz, kod o'zgarmagan).**
+- Qaysi holat chiqishi `BillingStatusService.displayStatus` da hal bo'ladi: qarz har doim FROZEN dan ustun turadi.
+- Muzlatishdan keyingi davrlar hisoblanmaydi:
+  - `AccrualCalculator.isAccruable` — `frozenFrom != null` bo'lsa `false`;
+  - muzlatishda keyingi davrlar `PERIOD_REFUND` bilan qaytariladi.
+- Demak OVERDUE — muzlatishdan oldingi haqiqiy qarz yoki boshqa (yopilgan) guruhdagi qarz.
+- Prod uchun faqat o'qiydigan tekshiruv: [docs/ops/frozen-overdue-diag.sql](../ops/frozen-overdue-diag.sql).
+  3- va 5-so'rovlar "xato signali" bo'lib, bo'sh chiqishi kerak.
+
 ## Yangilanishlar (2026-12-13, 3-qism): Meta lidlari — qaysi reklama (video) orqali kelgani (V98)
 
 **Migratsiya** `V98__meta_ad_attribution.sql` (V97 dan keyin, qo'lda, idempotent):
@@ -35,7 +158,7 @@ Ruxsatlar bo'yicha yo'riqnoma: [docs/ops/meta-permissions.md](../ops/meta-permis
 
 | Metod | Yo'l | Rol | Izoh |
 |---|---|---|---|
-| POST | `/api/admin/meta/backfill-ad-attribution?dryRun=true&onlyMissing=true&limit=` | SA | `controller/MetaAttributionController.java`. `dryRun` (standart) — Graph o'qiladi, bazaga yozilmaydi. Javob `BackfillReport {dryRun, onlyMissing, candidates, processed, updated, noPermission, notFound, errors, graphCalls, cacheHits, stoppedByRateLimit, remaining, rows[≤100] {leadId, leadgenId, outcome: UPDATED/IDS_ONLY/NOT_FOUND/ERROR, adId, adName, campaignName, message}}` |
+| POST | `/api/admin/meta/backfill-ad-attribution?dryRun=true&onlyMissing=true&limit=` | SA | `controller/MetaAttributionController.java`. `limit` standart 200. `remaining` (2026-12-13 tuzatildi; avval limit tugasa doim 0 edi) — `onlyMissing` shartiga mos va hali urinilmagan (`meta_attributed_at IS NULL`) lidlar soni: apply'da yozilgandan keyin bazadan, dryRun'da — shu partiyadan keyin qoladiganlar. Partiya: avval urinilmaganlar, keyin eng eski urinish. `dryRun` (standart) — Graph o'qiladi, bazaga yozilmaydi. Javob `BackfillReport {dryRun, onlyMissing, candidates, processed, updated, noPermission, notFound, errors, graphCalls, cacheHits, stoppedByRateLimit, remaining, rows[≤100] {leadId, leadgenId, outcome: UPDATED/IDS_ONLY/NOT_FOUND/ERROR, adId, adName, campaignName, message}}` |
 | GET | `/api/admin/meta/permissions` | SA | System User tokeni ruxsatlari (`/me/permissions`): `{checked, error, permissions[] {permission, status: granted/declined/missing, required, purpose}, canReadLeads, canReadAdNames}` |
 | GET | `/api/leads/ad-options` | SA, ADMIN, SALES_HEAD, SALES_MANAGER | `controller/LeadController.java`. `{ads[] {adId, adName, adsetId, adsetName, campaignId, campaignName, thumbnailUrl, leads}, campaigns[] {campaignId, campaignName, leads}, withoutAd}` — lid soni bo'yicha kamayish; doira ro'yxat bilan bir xil (SALES_MANAGER — o'z lidlari); nom lid ustunidan, bo'lmasa keshdan |
 | GET | `/api/leads?ads=&campaigns=` | (avvalgidek) | `LeadFilter.ads[]`, `campaigns[]` — vergul yoki takroriy parametr; `none` — reklamasiz / kampaniyasiz (organik va qo'lda yaratilgan lidlar ham). Boshqa filtrlar bilan AND |
@@ -43,7 +166,7 @@ Ruxsatlar bo'yicha yo'riqnoma: [docs/ops/meta-permissions.md](../ops/meta-permis
 | GET | `/api/analytics/leads-by-ad?from=&to=` | SA, ADMIN | `controller/AnalyticsController.java` → `SourceAnalyticsService.leadsByAd`. Davrda yaratilgan Meta lidlari (`meta_leadgen_id` bor) `ad_id` bo'yicha: `{from, to, total, rows[] {key (ad_id yoki NONE), adName, adsetName, campaignId, campaignName, thumbnailUrl, leads, converted, paid, revenue, conversionPercent, paidPercent}}`. `converted` — o'quvchiga aylangan; `paid` — kamida bitta PAID (cash > 0) to'lov; davr va 400 qoidasi `/sources` bilan bir xil; `NONE` oxirida |
 
 **Sozlamalar** (`meta.*`, ixtiyoriy): `attribution-negative-cache-hours` (24), `attribution-max-retries` (3),
-`attribution-backoff-ms` (2000), `attribution-request-delay-ms` (200), `attribution-backfill-limit` (500).
+`attribution-backoff-ms` (2000), `attribution-request-delay-ms` (200), `attribution-backfill-limit` (200 — 2026-12-13 dan; avval 500, bitta so'rov nginx 60 s dan oshardi).
 
 **Testlar**: `service/MetaAdAttributionTest` (6) — Graph `@MockBean`.
 

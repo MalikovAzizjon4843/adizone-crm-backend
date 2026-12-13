@@ -113,6 +113,7 @@ public class UserService {
             .build();
 
         User saved = userRepository.save(user);
+        auditCreated(saved);
         // TEACHER roli tanlansa — profil shu yerda tug'iladi, aks holda
         // user ro'yxatda ko'rinadi-yu, /api/teachers da yo'q bo'lib qolardi.
         teacherService.syncTeacherProfile(saved);
@@ -179,6 +180,8 @@ public class UserService {
             .build();
 
         User saved = userRepository.save(user);
+        auditCreated(saved);
+        AuditContext.change("teacherId", null, teacherId);
         linkTeacherToUser(teacher, saved);
         return toResponse(saved);
     }
@@ -199,6 +202,15 @@ public class UserService {
         assertCanGrantRole(actor, request.getRole());
         validateEmailAndPhone(request.getEmail(), request.getPhone(), id);
 
+        AuditContext.label(user.getUsername());
+        AuditContext.change("firstName", user.getFirstName(),
+            request.getFirstName() != null ? request.getFirstName() : user.getFirstName());
+        AuditContext.change("lastName", user.getLastName(),
+            request.getLastName() != null ? request.getLastName() : user.getLastName());
+        AuditContext.change("email", user.getEmail(),
+            request.getEmail() != null ? normalizeBlank(request.getEmail()) : user.getEmail());
+        AuditContext.change("phone", user.getPhone(),
+            request.getPhone() != null ? normalizeBlank(request.getPhone()) : user.getPhone());
         if (request.getFirstName() != null) {
             user.setFirstName(request.getFirstName());
         }
@@ -598,6 +610,17 @@ public class UserService {
         }
         target.setIsActive(active);
         return active ? 0 : refreshTokenRepository.revokeAllByUserId(target.getId());
+    }
+
+    /** Audit: yangi foydalanuvchi maydonlari (parol hech qachon yozilmaydi). */
+    private static void auditCreated(User u) {
+        AuditContext.change("username", null, u.getUsername());
+        AuditContext.change("firstName", null, u.getFirstName());
+        AuditContext.change("lastName", null, u.getLastName());
+        AuditContext.change("role", null, u.getRole());
+        AuditContext.change("phone", null, u.getPhone());
+        AuditContext.change("email", null, u.getEmail());
+        AuditContext.change("isActive", null, u.getIsActive());
     }
 
     /** Email va telefon takrorlanmasin (bo'sh bo'lmasa). */

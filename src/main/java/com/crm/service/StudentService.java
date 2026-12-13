@@ -1,6 +1,8 @@
 package com.crm.service;
 
 import com.crm.audit.AuditAction;
+import com.crm.audit.AuditContext;
+import com.crm.audit.AuditDiff;
 import com.crm.audit.Audited;
 import com.crm.config.Messages;
 import com.crm.dto.request.BalanceAdjustRequest;
@@ -255,7 +257,10 @@ public class StudentService {
             addStudentToGroupIfNeeded(saved, request.getGroupId(), request.getStudyFormat());
         }
 
-        return toResponse(findById(saved.getId()));
+        Student created = findById(saved.getId());
+        AuditDiff.created(auditState(created));
+        AuditContext.change("groupId", null, request.getGroupId());
+        return toResponse(created);
     }
 
     @Transactional
@@ -266,6 +271,8 @@ public class StudentService {
     public StudentResponse updateStudent(Long id, StudentRequest request) {
         Student student = findById(id);
         StudentStatus statusBefore = student.getStatus();
+        // Audit: eski holat (ism, telefon, manba, status, ...) — oxirida yangisi bilan solishtiriladi
+        Map<String, Object> auditBefore = auditState(student);
 
         studentRepository.findByPhone(request.getPhone())
             .filter(s -> !s.getId().equals(id))
@@ -319,7 +326,9 @@ public class StudentService {
         studentStatusService.sync(student);
         studentRepository.save(student);
         studentStatusService.recordIfChanged(student, statusBefore, "PROFILE_UPDATE", null);
-        return toResponse(findById(student.getId()));
+        Student updated = findById(student.getId());
+        AuditDiff.compareMaps(auditBefore, auditState(updated));
+        return toResponse(updated);
     }
 
     public String generateNextAdmissionNumber() {
@@ -602,6 +611,9 @@ public class StudentService {
     public void deleteStudent(Long id) {
         Student student = findById(id);
         StudentStatus before = student.getStatus();
+        AuditContext.label(student.getFirstName() + " " + student.getLastName());
+        AuditContext.change("admissionNumber", null, student.getAdmissionNumber());
+        AuditContext.change("phone", null, student.getPhone());
         // O'quvchi ketdi: faol yozilmalar umumiy yopish yo'li bilan, muzlatilganlari yakunlanadi —
         // holat yozilmalardan (LEFT) chiqadi, ochiq yozilma qolmaydi
         List<StudentGroup> all = studentGroupRepository.findByStudentId(id);
@@ -621,6 +633,30 @@ public class StudentService {
         }
         studentRepository.save(student);
         studentStatusService.recordIfChanged(student, before, "LEFT", "O'quvchi o'chirildi");
+        AuditContext.change("status", before, student.getStatus());
+        AuditContext.change("closedEnrollments", null, all.isEmpty() ? null : all.size());
+    }
+
+    /** Audit: o'quvchining odam o'qiydigan holati (eski → yangi solishtirish uchun). */
+    private static Map<String, Object> auditState(Student s) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("firstName", s.getFirstName());
+        m.put("lastName", s.getLastName());
+        m.put("phone", s.getPhone());
+        m.put("parentPhone", s.getParentPhone());
+        m.put("birthDate", s.getBirthDate());
+        m.put("gender", s.getGender());
+        m.put("address", s.getAddress());
+        m.put("admissionNumber", s.getAdmissionNumber());
+        m.put("admissionDate", s.getAdmissionDate());
+        m.put("status", s.getStatus());
+        m.put("source", s.getSource());
+        m.put("sourceNote", s.getSourceNote());
+        m.put("marketingSource", s.getMarketingSource());
+        m.put("referralStudent", s.getReferralStudent() != null
+            ? s.getReferralStudent().getFirstName() + " " + s.getReferralStudent().getLastName() : null);
+        m.put("notes", s.getNotes());
+        return m;
     }
 
     @Transactional

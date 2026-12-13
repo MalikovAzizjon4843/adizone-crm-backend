@@ -92,8 +92,11 @@ public class MetaProperties {
     /** Backfill'da Graph so'rovlari orasidagi pauza (ms) — chegaraga yaqinlashmaslik uchun. */
     private long attributionRequestDelayMs = 200;
 
-    /** Backfill bir chaqiruvda ko'pi bilan shuncha lid (qolgani keyingi chaqiruvda). */
-    private int attributionBackfillLimit = 500;
+    /**
+     * Backfill bir chaqiruvda ko'pi bilan shuncha lid (qolgani keyingi chaqiruvda). 200: bitta so'rov
+     * nginx'ning 60 s chegarasidan oshmasin (har lid ≈ 1–3 Graph so'rovi + {@link #attributionRequestDelayMs}).
+     */
+    private int attributionBackfillLimit = 200;
 
     public String graphUrl(String path) {
         String base = graphBaseUrl != null ? graphBaseUrl : "https://graph.facebook.com";

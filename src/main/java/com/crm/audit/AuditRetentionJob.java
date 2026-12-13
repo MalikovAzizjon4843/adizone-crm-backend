@@ -20,6 +20,9 @@ import java.util.List;
  * </ul>
  * Qaysi yozuv moliyaviy — {@link AuditProperties#getFinancialActions()} (amal bo'yicha) yoki
  * {@link AuditProperties#getFinancialEntityTypes()} (obyekt turi bo'yicha).
+ *
+ * <p>V99: yuqoridagi ikki muddat faqat ANNOTATION yozuvlariga ({@code source} NULL yoki ANNOTATION). HTTP manbali
+ * yozuvlar ({@link HttpAuditFilter}) — alohida {@code http-retention-days} (365); bu qism ANNOTATION ga tegmaydi.
  */
 @Component
 @RequiredArgsConstructor
@@ -55,6 +58,13 @@ public class AuditRetentionJob {
             int removed = auditLogRepository.deleteFinancialOlderThan(cutoff, actions, types);
             log.info("Audit tozalash: {} kundan eski {} moliyaviy yozuv o'chirildi (cutoff={})",
                 financialDays, removed, cutoff);
+        }
+
+        int httpDays = properties.getHttpRetentionDays();
+        if (httpDays > 0) {
+            LocalDateTime cutoff = today.minusDays(httpDays).atStartOfDay();
+            int removed = auditLogRepository.deleteHttpOlderThan(cutoff);
+            log.info("Audit tozalash: {} kundan eski {} HTTP yozuv o'chirildi (cutoff={})", httpDays, removed, cutoff);
         }
     }
 

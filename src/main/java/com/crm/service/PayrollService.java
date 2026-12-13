@@ -315,6 +315,14 @@ public class PayrollService {
             b.setAppliedToPayrollId(p.getId());
             bonusPenaltyRepository.save(b);
         }
+        // Audit: tasdiqlashda holat, bonus/jarima tuzatmasi va sof oylik
+        AuditContext.change("status", p.getStatus(), PayrollStatus.APPROVED);
+        AuditContext.change("basicSalary", null, p.getBasicSalary());
+        AuditContext.change("kpiAmount", null, p.getKpiAmount());
+        AuditContext.change("bonusPenaltyAdjustment", p.getBonusPenaltyAdjustment(), details.bonusPenalty());
+        AuditContext.change("netSalary", p.getNetSalary(), details.net());
+        AuditContext.change("appliedBonusPenaltyIds", null,
+            bonuses.isEmpty() ? null : bonuses.stream().map(BonusPenalty::getId).toList().toString());
         p.setCalculationDetails(calculator.toJson(details));
         p.setBonusPenaltyAdjustment(details.bonusPenalty());
         p.setNetSalary(details.net());
@@ -390,6 +398,15 @@ public class PayrollService {
             p.setCashRegister(tx.getCashRegister());
             p.setCashTransactionId(tx.getId());
         }
+        // Audit: to'lov tafsiloti (summa, usul, kassa, naqd/karta qismlari)
+        AuditContext.change("status", p.getStatus(), PayrollStatus.PAID);
+        AuditContext.change("netSalary", null, net);
+        AuditContext.change("paymentMethod", p.getPaymentMethod(), method);
+        AuditContext.change("cashRegister", null, p.getCashRegister() != null ? p.getCashRegister().getName() : null);
+        AuditContext.change("cashPart", null, dto.getCashPart());
+        AuditContext.change("cardPart", null, dto.getCardPart());
+        AuditContext.change("cashTransactionId", null, p.getCashTransactionId());
+        AuditContext.change("paymentDate", p.getPaymentDate(), today);
         p.setStatus(PayrollStatus.PAID);
         p.setPaymentMethod(method);
         p.setPaymentDate(today);

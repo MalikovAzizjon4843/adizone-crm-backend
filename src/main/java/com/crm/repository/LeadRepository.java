@@ -30,17 +30,31 @@ public interface LeadRepository extends JpaRepository<Lead, Long>, JpaSpecificat
     /**
      * Reklama atributsiyasi backfill nomzodlari (V98): {@code meta_leadgen_id} bor lidlar. {@code all = false} —
      * faqat to'liq bo'lmaganlar (status NULL / IDS_ONLY / ERROR); NOT_FOUND va FULL qayta so'ralmaydi.
+     *
+     * <p>Tartib: hali URINILMAGANLAR ({@code meta_attributed_at IS NULL}) birinchi, keyin eng eski urinish, keyin
+     * id. Avval {@code ORDER BY id} edi — IDS_ONLY / ERROR bo'lib qolganlar nomzodligicha qolgani uchun keyingi
+     * chaqiruv yana o'sha birinchi partiyani olardi va qolganlariga hech qachon yetib bormasdi.
      */
     @Query(value = """
         SELECT l.id FROM Lead l
         WHERE l.metaLeadgenId IS NOT NULL
           AND (:all = true OR l.metaAttributionStatus IS NULL
                OR l.metaAttributionStatus NOT IN ('FULL', 'NOT_FOUND'))
-        ORDER BY l.id
+        ORDER BY l.metaAttributedAt ASC NULLS FIRST, l.id ASC
         """)
     List<Long> findMetaAttributionCandidates(
         @Param(value = "all") boolean all,
         org.springframework.data.domain.Pageable pageable);
+
+    /** Backfill {@code remaining}: nomzod sharti ({@link #findMetaAttributionCandidates}) + hali urinilmagan. */
+    @Query(value = """
+        SELECT COUNT(l) FROM Lead l
+        WHERE l.metaLeadgenId IS NOT NULL
+          AND l.metaAttributedAt IS NULL
+          AND (:all = true OR l.metaAttributionStatus IS NULL
+               OR l.metaAttributionStatus NOT IN ('FULL', 'NOT_FOUND'))
+        """)
+    long countMetaAttributionNotAttempted(@Param(value = "all") boolean all);
 
     /**
      * Shu telefon bilan yaqinda kelgan OCHIQ lidlar — Meta takroriy

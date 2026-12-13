@@ -2,7 +2,7 @@ package com.crm.service;
 
 import com.crm.audit.AuditAction;
 import com.crm.audit.AuditContext;
-import com.crm.audit.AuditRecorder;
+import com.crm.audit.AuditSink;
 import com.crm.audit.Audited;
 import com.crm.config.Messages;
 import com.crm.config.SecurityConfig;
@@ -40,7 +40,7 @@ public class AuthService {
 
     private final UserRepository userRepository;
     private final Messages messages;
-    private final AuditRecorder auditRecorder;
+    private final AuditSink auditSink;
     private final RefreshTokenRepository refreshTokenRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtUtils jwtUtils;
@@ -123,7 +123,7 @@ public class AuthService {
     /** Parol hech qachon logga tushmaydi — faqat login va sabab. */
     private void recordFailedLogin(String username, String reason) {
         try {
-            auditRecorder.record(com.crm.entity.AuditLog.builder()
+            auditSink.submit(com.crm.entity.AuditLog.builder()
                 .createdAt(LocalDateTime.now())
                 .username(username)
                 .action(AuditAction.LOGIN_FAILED)

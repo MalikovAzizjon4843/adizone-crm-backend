@@ -143,9 +143,12 @@ public class MetaAdAttributionService {
         int max = limit != null && limit > 0 ? limit : Math.max(properties.getAttributionBackfillLimit(), 1);
         List<Long> ids = tx.execute(s -> leadRepository.findMetaAttributionCandidates(!onlyMissing,
             org.springframework.data.domain.PageRequest.of(0, max)));
+        long notAttemptedBefore = dryRun
+            ? tx.execute(s -> leadRepository.countMetaAttributionNotAttempted(!onlyMissing)) : 0L;
         Run run = new Run(dryRun);
         List<MetaAdDtos.BackfillRow> rows = new ArrayList<>();
         int processed = 0;
+        int processedFirstTime = 0;
         int updated = 0;
         int noPermission = 0;
         int notFound = 0;
@@ -170,6 +173,9 @@ public class MetaAdAttributionService {
                 a = new Attribution(Ids.EMPTY, null, null, null, ERROR, e.getMessage());
             }
             processed++;
+            if (lead.getMetaAttributedAt() == null) {
+                processedFirstTime++;
+            }
             if (!dryRun && !ERROR.equals(a.status())) {
                 apply(leadId, a);
             } else if (!dryRun) {
@@ -198,8 +204,15 @@ public class MetaAdAttributionService {
         log.info("Meta backfill atributsiya (dryRun={}): {} / {} lid, to'liq {}, ruxsatsiz {}, topilmadi {}, xato {}, "
                 + "Graph {}, kesh {}{}", dryRun, processed, ids.size(), updated, noPermission, notFound, errors,
             run.graphCalls, run.cacheHits, stopped ? ", CHEGARA — to'xtadi" : "");
+        // remaining — onlyMissing shartiga mos va hali URINILMAGAN lidlar (avval: partiya ichidagi qoldiq, ya'ni
+        // limit tugaganda doim 0 edi). Apply: yozilgandan keyin bazadan sanaladi (shu orada kelgan yangi lidlar ham).
+        // dryRun: hech narsa yozilmagan — shu partiyadan keyin qoladiganlar (oldin urinilmagan − shu partiyada
+        // birinchi marta ko'rilganlar).
+        int remaining = (int) (dryRun
+            ? Math.max(notAttemptedBefore - processedFirstTime, 0)
+            : tx.execute(s -> leadRepository.countMetaAttributionNotAttempted(!onlyMissing)));
         return new MetaAdDtos.BackfillReport(dryRun, onlyMissing, ids.size(), processed, updated, noPermission,
-            notFound, errors, run.graphCalls, run.cacheHits, stopped, ids.size() - processed, rows);
+            notFound, errors, run.graphCalls, run.cacheHits, stopped, remaining, rows);
     }
 
     // ── Ruxsatlar ────────────────────────────────────────────────────────

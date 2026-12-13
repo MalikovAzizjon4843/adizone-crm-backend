@@ -8,6 +8,7 @@ import com.crm.entity.AuditLog;
 import com.crm.entity.User;
 import com.crm.exception.CodedException;
 import com.crm.exception.ConflictException;
+import com.crm.audit.HttpAuditScope;
 import com.crm.repository.AuditLogRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -309,6 +310,8 @@ public class LeadHardDeleteService {
                 + cut(lead.source(), 60) + ")" : ""))
             .detailsJson(details)
             .build());
+        // HTTP audit qatlami shu so'rov uchun alohida "DELETE /api/leads/{id}" yozuvi yaratmasin
+        HttpAuditScope.markRecordedDirectly();
     }
 
     private static String json(String s) {

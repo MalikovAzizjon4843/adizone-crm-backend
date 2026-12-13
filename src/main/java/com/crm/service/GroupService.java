@@ -2,6 +2,7 @@ package com.crm.service;
 
 import com.crm.audit.AuditAction;
 import com.crm.audit.AuditContext;
+import com.crm.audit.AuditDiff;
 import com.crm.audit.Audited;
 import com.crm.billing.GroupEndDateService;
 import com.crm.dto.response.GroupEndDateDtos;
@@ -41,6 +42,7 @@ import java.time.format.DateTimeParseException;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -225,6 +227,10 @@ public class GroupService {
             saveScheduleDays(saved, resolved);
         }
         warnIfNoLessonDays(saved);
+        // Audit: yangi guruh maydonlari (null → qiymat)
+        AuditDiff.created(auditState(saved));
+        AuditContext.change("endDate", null, saved.getEndDate());
+        AuditContext.change("status", null, saved.getStatus());
 
         return toResponse(groupRepository.findById(saved.getId()).orElse(saved), false, null);
     }
@@ -236,6 +242,8 @@ public class GroupService {
     public GroupResponse updateGroup(Long id, GroupRequest request) {
         Group group = findById(id);
         Course course = courseService.findById(request.getCourseId());
+        // Audit: eski holat (nom, kurs, o'qituvchi, xona, jadval, ...) — endDate / status afterBillingTermsChanged da
+        Map<String, Object> auditBefore = auditState(group);
         LocalDate oldEndDate = group.getEndDate();
         GroupStatus oldStatus = group.getStatus();
         // Berilmasa — joriy status saqlanadi (ACTIVE ga qaytarilmaydi).
@@ -277,9 +285,56 @@ public class GroupService {
             }
         }
         warnIfNoLessonDays(saved);
+        AuditDiff.compareMaps(auditBefore, auditState(saved));
         afterBillingTermsChanged(saved, oldEndDate, oldStatus);
 
         return toResponse(saved, false, null);
+    }
+
+    /**
+     * Audit uchun guruhning odam o'qiydigan holati (eski → yangi solishtiriladi). {@code endDate} va {@code status} —
+     * alohida ({@link #afterBillingTermsChanged}), shuning uchun bu yerda yo'q.
+     */
+    private Map<String, Object> auditState(Group g) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("groupName", g.getGroupName());
+        m.put("course", g.getCourse() != null ? g.getCourse().getCourseName() : null);
+        m.put("teacher", g.getTeacher() != null
+            ? (g.getTeacher().getFirstName() + " " + g.getTeacher().getLastName()).trim() : null);
+        m.put("classroom", g.getClassroom() != null
+            ? firstNonBlank(g.getClassroom().getRoomName(), g.getClassroom().getRoomNumber()) : g.getRoom());
+        m.put("maxStudents", g.getMaxStudents());
+        m.put("startDate", g.getStartDate());
+        m.put("lessonType", g.getLessonType());
+        m.put("levelId", g.getLevelId());
+        m.put("notes", g.getNotes());
+        m.put("schedule", g.getId() != null ? scheduleText(g.getId()) : null);
+        return m;
+    }
+
+    /** "MONDAY 09:00-10:30 (101); WEDNESDAY 09:00-10:30 (101)" — jadval o'zgarishini bitta qatorda ko'rsatish uchun. */
+    private String scheduleText(Long groupId) {
+        List<GroupScheduleDay> days = groupScheduleDayRepository.findByGroup_IdOrderByDayOfWeekAsc(groupId);
+        if (days.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (GroupScheduleDay d : days) {
+            if (sb.length() > 0) {
+                sb.append("; ");
+            }
+            sb.append(d.getDayOfWeek()).append(' ')
+                .append(d.getStartTime() != null ? d.getStartTime() : "?").append('-')
+                .append(d.getEndTime() != null ? d.getEndTime() : "?");
+            if (d.getRoom() != null) {
+                sb.append(" (").append(firstNonBlank(d.getRoom().getRoomName(), d.getRoom().getRoomNumber())).append(')');
+            }
+        }
+        return sb.toString();
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        return a != null && !a.isBlank() ? a : b;
     }
 
     /**
@@ -542,6 +597,8 @@ public class GroupService {
     @Audited(action = AuditAction.DELETE, entity = "Group", entityId = "#id")
     public void deleteGroup(Long id) {
         Group group = findById(id);
+        AuditContext.label(group.getGroupName());
+        AuditContext.change("status", group.getStatus(), GroupStatus.CANCELLED);
         group.setStatus(GroupStatus.CANCELLED);
         groupRepository.save(group);
     }

@@ -1,5 +1,9 @@
 package com.crm.service;
 
+import com.crm.audit.AuditAction;
+import com.crm.audit.AuditContext;
+import com.crm.audit.AuditDiff;
+import com.crm.audit.Audited;
 import com.crm.billing.BillingAuth;
 import com.crm.billing.BonusLedgerService;
 import com.crm.billing.Money;
@@ -36,8 +40,10 @@ import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 
 @Service
 @RequiredArgsConstructor
@@ -209,11 +215,22 @@ public class BonusPenaltyService {
 
     /** To'lovsiz qo'llash (billing v2 §6.5) — ledger'ga BONUS/PENALTY yoziladi. */
     @Transactional
+    @Audited(action = AuditAction.UPDATE, entity = "BonusPenalty",
+        summary = "'Bonus/jarima qo''llandi: ' + #result.kind + ' ' + #result.amount + ' — ' + #result.targetName",
+        entityId = "#id", label = "#result.targetName")
     public BonusPenaltyDto apply(Long id, Long groupId) {
-        return toDto(bonusLedgerService.apply(id, groupId));
+        BonusPenaltyStatus before = findById(id).getStatus();
+        BonusPenaltyDto result = toDto(bonusLedgerService.apply(id, groupId));
+        AuditContext.change("status", before, result.getStatus());
+        AuditContext.change("groupId", null, result.getGroupId());
+        AuditContext.change("ledgerTxId", null, result.getLedgerTxId());
+        return result;
     }
 
     @Transactional
+    @Audited(action = AuditAction.CREATE, entity = "BonusPenalty",
+        summary = "'Bonus/jarima yozildi: ' + #result.kind + ' ' + #result.amount + ' — ' + #result.targetName",
+        entityId = "#result.id", label = "#result.targetName")
     public BonusPenaltyDto create(BonusPenaltyCreateDto dto) {
         BonusPenalty entity = new BonusPenalty();
         applyDto(entity, dto);
@@ -222,15 +239,23 @@ public class BonusPenaltyService {
         if (entity.getEffectiveDate() == null) {
             entity.setEffectiveDate(LocalDate.now());
         }
-        return toDto(bonusPenaltyRepository.save(entity));
+        BonusPenaltyDto result = toDto(bonusPenaltyRepository.save(entity));
+        AuditDiff.created(auditState(result));
+        return result;
     }
 
     @Transactional
+    @Audited(action = AuditAction.UPDATE, entity = "BonusPenalty",
+        summary = "'Bonus/jarima tahrirlandi: ' + #result.kind + ' ' + #result.amount + ' — ' + #result.targetName",
+        entityId = "#id", label = "#result.targetName")
     public BonusPenaltyDto update(Long id, BonusPenaltyCreateDto dto) {
         BonusPenalty entity = findById(id);
         ensurePending(entity, "Faqat kutilayotgan yozuvlar tahrirlanadi");
+        Map<String, Object> before = auditState(toDto(entity));
         applyDto(entity, dto);
-        return toDto(bonusPenaltyRepository.save(entity));
+        BonusPenaltyDto result = toDto(bonusPenaltyRepository.save(entity));
+        AuditDiff.compareMaps(before, auditState(result));
+        return result;
     }
 
     /**
@@ -238,8 +263,14 @@ public class BonusPenaltyService {
      * sabab majburiy, ledger'ga REVERSAL.
      */
     @Transactional
+    @Audited(action = AuditAction.UPDATE, entity = "BonusPenalty",
+        summary = "'Bonus/jarima bekor qilindi: ' + #result.kind + ' ' + #result.amount + ' — ' + #result.targetName",
+        entityId = "#id", label = "#result.targetName")
     public BonusPenaltyDto cancel(Long id, String reason) {
         BonusPenalty entity = findById(id);
+        AuditContext.change("status", entity.getStatus(), BonusPenaltyStatus.CANCELLED);
+        AuditContext.change("amount", null, entity.getAmount());
+        AuditContext.change("cancelReason", entity.getCancelReason(), reason != null ? reason.trim() : null);
         if (entity.getStatus() == BonusPenaltyStatus.APPLIED) {
             if (!BillingAuth.hasAnyRole("SUPER_ADMIN")) {
                 throw CodedException.forbidden("bonus.cancel.forbidden");
@@ -255,10 +286,29 @@ public class BonusPenaltyService {
     }
 
     @Transactional
+    @Audited(action = AuditAction.DELETE, entity = "BonusPenalty",
+        summary = "'Bonus/jarima o''chirildi: #' + #id", entityId = "#id")
     public void delete(Long id) {
         BonusPenalty entity = findById(id);
         ensurePending(entity, "Qo'llangan yozuvlar o'chirilmaydi");
+        BonusPenaltyDto auditDto = toDto(entity);
+        AuditContext.label(auditDto.getTargetName());
+        AuditDiff.removed(auditState(auditDto));
         bonusPenaltyRepository.delete(entity);
+    }
+
+    /** Audit: bonus/jarimaning odam o'qiydigan holati. */
+    private static Map<String, Object> auditState(BonusPenaltyDto d) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("kind", d.getKind());
+        m.put("targetType", d.getTargetType());
+        m.put("target", d.getTargetName());
+        m.put("amount", d.getAmount());
+        m.put("reason", d.getReason());
+        m.put("status", d.getStatus());
+        m.put("effectiveDate", d.getEffectiveDate());
+        m.put("groupId", d.getGroupId());
+        return m;
     }
 
     private void applyDto(BonusPenalty entity, BonusPenaltyCreateDto dto) {

@@ -1,5 +1,6 @@
 package com.crm.calls;
 
+import com.crm.audit.HttpAuditFilter;
 import com.crm.config.Messages;
 import com.crm.exception.ErrorResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,7 +49,8 @@ public class CallsSecurityConfig {
                                                            CallDeviceService deviceService,
                                                            CallsProperties properties,
                                                            ObjectMapper objectMapper,
-                                                           Messages messages) throws Exception {
+                                                           Messages messages,
+                                                           HttpAuditFilter httpAuditFilter) throws Exception {
         ErrorWriter errors = new ErrorWriter(objectMapper, messages);
         http
             // /version — ochiq zanjirda (ikki zanjir bir-biriga tegmaydi, @Order tartibiga bog'liq emas)
@@ -70,7 +72,9 @@ public class CallsSecurityConfig {
                     errors.write(res, HttpStatus.FORBIDDEN.value(), HttpStatus.FORBIDDEN.getReasonPhrase(),
                         "calls.forbidden")))
             .addFilterBefore(new CallDeviceFilter(deviceService, properties, errors),
-                UsernamePasswordAuthenticationFilter.class);
+                UsernamePasswordAuthenticationFilter.class)
+            // Umumiy HTTP audit (V99): sinxron / heartbeat / ack / yozuv yuklash — istisno (AuditProperties)
+            .addFilterAfter(httpAuditFilter, UsernamePasswordAuthenticationFilter.class);
         return http.build();
     }
 

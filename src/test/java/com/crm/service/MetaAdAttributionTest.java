@@ -201,6 +201,7 @@ class MetaAdAttributionTest extends AbstractBillingIT {
         assertThat(dry.get("notFound").asInt()).isEqualTo(1);
         assertThat(dry.get("errors").asInt()).isZero();
         assertThat(dry.get("stoppedByRateLimit").asBoolean()).isFalse();
+        assertThat(dry.get("remaining").asInt()).isZero();
         assertThat(dry.get("rows").get(0).get("adName").asText()).isEqualTo("Reels 1");
         assertThat(leadRepository.findById(full).orElseThrow().getMetaAdName()).isNull();
         assertThat(leadRepository.findById(full).orElseThrow().getMetaAttributionStatus()).isNull();
@@ -210,6 +211,7 @@ class MetaAdAttributionTest extends AbstractBillingIT {
         JsonNode applied = data(mvc.perform(post("/api/admin/meta/backfill-ad-attribution")
             .param("dryRun", "false").with(as(sa))).andExpect(status().isOk()));
         assertThat(applied.get("updated").asInt()).isEqualTo(1);
+        assertThat(applied.get("remaining").asInt()).isZero();
         Lead f = leadRepository.findById(full).orElseThrow();
         assertThat(f.getMetaAdName()).isEqualTo("Reels 1");
         assertThat(f.getMetaCampaignName()).isEqualTo("Kampaniya B");
@@ -232,6 +234,47 @@ class MetaAdAttributionTest extends AbstractBillingIT {
         assertThat(again.get("noPermission").asInt()).isEqualTo(1);
         assertThat(again.get("graphCalls").asInt()).isZero();
         assertThat(again.get("cacheHits").asInt()).isEqualTo(1);
+    }
+
+    /**
+     * Prod: 1151 nomzod, limit 500 → "remaining" 0 qaytardi (partiya ichidagi qoldiq edi). Endi — onlyMissing
+     * shartiga mos va hali urinilmagan lidlar; keyingi chaqiruv yangilarini oladi (IDS_ONLY qolganlari oxirida).
+     */
+    @Test
+    void backfill_remaining_countsNotAttempted_andNextBatchTakesNewLeads() throws Exception {
+        List<Long> leads = new java.util.ArrayList<>();
+        for (int i = 1; i <= 5; i++) {
+            leads.add(metaLead("lg-p" + i, "{\"ad_id\":\"ad-p" + i + "\"}", "2026-09-05T1" + i + ":00"));
+        }
+        // Hammasi IDS_ONLY (ads_read yo'q) — onlyMissing nomzodligicha qoladi
+        when(graph.getLeadAttribution(org.mockito.ArgumentMatchers.startsWith("lg-p"), eq(true)))
+            .thenThrow(new MetaApiException("Meta xatosi 200", 200, 0));
+
+        var dry = attribution.backfill(true, true, 2);
+        assertThat(dry.candidates()).isEqualTo(2);
+        assertThat(dry.processed()).isEqualTo(2);
+        assertThat(dry.remaining()).isEqualTo(3);                 // shu partiyadan keyin
+        assertThat(leadRepository.findById(leads.get(0)).orElseThrow().getMetaAttributedAt()).isNull();
+
+        var first = attribution.backfill(false, true, 2);
+        assertThat(rowIds(first)).containsExactly(leads.get(0), leads.get(1));
+        assertThat(first.noPermission()).isEqualTo(2);
+        assertThat(first.remaining()).isEqualTo(3);
+
+        var second = attribution.backfill(false, true, 2);
+        assertThat(rowIds(second)).containsExactly(leads.get(2), leads.get(3));   // avvalgi 2 tasi emas
+        assertThat(second.remaining()).isEqualTo(1);
+
+        var third = attribution.backfill(false, true, 2);
+        assertThat(rowIds(third)).containsExactly(leads.get(4), leads.get(0));    // urinilmagan, keyin eng eski
+        assertThat(third.remaining()).isZero();
+
+        // Standart partiya — 200 (nginx 60 s)
+        assertThat(new com.crm.config.MetaProperties().getAttributionBackfillLimit()).isEqualTo(200);
+    }
+
+    private static List<Long> rowIds(com.crm.dto.response.MetaAdDtos.BackfillReport r) {
+        return r.rows().stream().map(com.crm.dto.response.MetaAdDtos.BackfillRow::leadId).toList();
     }
 
     @Test

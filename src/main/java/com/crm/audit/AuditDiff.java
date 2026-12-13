@@ -5,7 +5,9 @@ import lombok.extern.slf4j.Slf4j;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.math.BigDecimal;
+import java.util.LinkedHashSet;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -59,6 +61,49 @@ public final class AuditDiff {
                 }
             }
         }
+    }
+
+    /**
+     * Ikki "holat" xaritasini kalitma-kalit solishtiradi (odam o'qiydigan qiymatlar: nomlar, sanalar, summalar).
+     * Entity maydonlari emas, balki servis tanlagan ko'rinish — masalan guruh jadvali matn sifatida.
+     */
+    public static void compareMaps(Map<String, ?> before, Map<String, ?> after) {
+        if (before == null || after == null) {
+            return;
+        }
+        Set<String> keys = new LinkedHashSet<>(before.keySet());
+        keys.addAll(after.keySet());
+        for (String k : keys) {
+            AuditContext.change(k, before.get(k), after.get(k));
+        }
+    }
+
+    /** Yangi obyekt: har bir bo'sh bo'lmagan qiymat {@code null → qiymat}. Nol summa yozilmaydi. */
+    public static void created(Map<String, ?> after) {
+        if (after == null) {
+            return;
+        }
+        after.forEach((k, v) -> {
+            if (!isZero(v)) {
+                AuditContext.change(k, null, v);
+            }
+        });
+    }
+
+    /** O'chirilgan / bekor qilingan obyekt: {@code qiymat → null}. Nol summa yozilmaydi. */
+    public static void removed(Map<String, ?> before) {
+        if (before == null) {
+            return;
+        }
+        before.forEach((k, v) -> {
+            if (!isZero(v)) {
+                AuditContext.change(k, v, null);
+            }
+        });
+    }
+
+    private static boolean isZero(Object v) {
+        return v instanceof BigDecimal b && b.signum() == 0;
     }
 
     private static boolean isScalar(Class<?> t) {

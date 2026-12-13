@@ -39,11 +39,15 @@ public interface AuditLogRepository
     @Query("DELETE FROM AuditLog a WHERE a.createdAt < :cutoff")
     int deleteOlderThan(@Param("cutoff") LocalDateTime cutoff);
 
-    /** Moliyaviy BO'LMAGAN yozuvlar (amal ham, obyekt turi ham ro'yxatda emas). entityType NULL — oddiy. */
+    /**
+     * Moliyaviy BO'LMAGAN ANNOTATION yozuvlari (amal ham, obyekt turi ham ro'yxatda emas). entityType NULL — oddiy.
+     * HTTP manbali yozuvlarga tegmaydi — ular {@link #deleteHttpOlderThan} bo'yicha.
+     */
     @Modifying
     @Query("""
         DELETE FROM AuditLog a
         WHERE a.createdAt < :cutoff
+          AND (a.source IS NULL OR a.source <> 'HTTP')
           AND a.action NOT IN :financialActions
           AND (a.entityType IS NULL OR a.entityType NOT IN :financialTypes)
         """)
@@ -51,14 +55,78 @@ public interface AuditLogRepository
                                @Param("financialActions") Collection<String> financialActions,
                                @Param("financialTypes") Collection<String> financialTypes);
 
-    /** Moliyaviy yozuvlar (amal YOKI obyekt turi ro'yxatda). */
+    /** Moliyaviy ANNOTATION yozuvlari (amal YOKI obyekt turi ro'yxatda). HTTP manbalilarga tegmaydi. */
     @Modifying
     @Query("""
         DELETE FROM AuditLog a
         WHERE a.createdAt < :cutoff
+          AND (a.source IS NULL OR a.source <> 'HTTP')
           AND (a.action IN :financialActions OR a.entityType IN :financialTypes)
         """)
     int deleteFinancialOlderThan(@Param("cutoff") LocalDateTime cutoff,
                                  @Param("financialActions") Collection<String> financialActions,
                                  @Param("financialTypes") Collection<String> financialTypes);
+
+    /** V99: faqat HTTP manbali yozuvlar ({@code app.audit.http-retention-days}). ANNOTATION — hech qachon. */
+    @Modifying
+    @Query(value = "DELETE FROM AuditLog a WHERE a.source = 'HTTP' AND a.createdAt < :cutoff")
+    int deleteHttpOlderThan(@Param(value = "cutoff") LocalDateTime cutoff);
+
+    // ── Facets (GET /api/audit/facets) ───────────────────────────────────────────────────
+
+    @Query(value = """
+        SELECT a.module, a.entityType, COUNT(a) FROM AuditLog a
+        WHERE a.createdAt >= :from AND a.createdAt <= :to
+        GROUP BY a.module, a.entityType
+        """)
+    List<Object[]> countByModuleAndEntityType(@Param(value = "from") LocalDateTime from,
+                                              @Param(value = "to") LocalDateTime to);
+
+    @Query(value = """
+        SELECT a.action, COUNT(a) FROM AuditLog a
+        WHERE a.createdAt >= :from AND a.createdAt <= :to
+        GROUP BY a.action ORDER BY COUNT(a) DESC
+        """)
+    List<Object[]> countByAction(@Param(value = "from") LocalDateTime from,
+                                 @Param(value = "to") LocalDateTime to);
+
+    @Query(value = """
+        SELECT a.userId, a.username, COUNT(a) FROM AuditLog a
+        WHERE a.createdAt >= :from AND a.createdAt <= :to
+        GROUP BY a.userId, a.username ORDER BY COUNT(a) DESC
+        """)
+    List<Object[]> countByUser(@Param(value = "from") LocalDateTime from,
+                               @Param(value = "to") LocalDateTime to);
+
+    @Query(value = """
+        SELECT a.userRole, COUNT(a) FROM AuditLog a
+        WHERE a.createdAt >= :from AND a.createdAt <= :to
+        GROUP BY a.userRole ORDER BY COUNT(a) DESC
+        """)
+    List<Object[]> countByRole(@Param(value = "from") LocalDateTime from,
+                               @Param(value = "to") LocalDateTime to);
+
+    @Query(value = """
+        SELECT a.source, COUNT(a) FROM AuditLog a
+        WHERE a.createdAt >= :from AND a.createdAt <= :to
+        GROUP BY a.source
+        """)
+    List<Object[]> countBySource(@Param(value = "from") LocalDateTime from,
+                                 @Param(value = "to") LocalDateTime to);
+
+    @Query(value = """
+        SELECT a.httpMethod, COUNT(a) FROM AuditLog a
+        WHERE a.createdAt >= :from AND a.createdAt <= :to AND a.httpMethod IS NOT NULL
+        GROUP BY a.httpMethod ORDER BY COUNT(a) DESC
+        """)
+    List<Object[]> countByHttpMethod(@Param(value = "from") LocalDateTime from,
+                                     @Param(value = "to") LocalDateTime to);
+
+    @Query(value = """
+        SELECT a.success, COUNT(a) FROM AuditLog a
+        WHERE a.createdAt >= :from AND a.createdAt <= :to
+        GROUP BY a.success
+        """)
+    List<Object[]> countBySuccess(@Param(value = "from") LocalDateTime from,
+                                  @Param(value = "to") LocalDateTime to);
 }

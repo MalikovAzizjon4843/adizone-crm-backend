@@ -53,11 +53,21 @@ app:
   audit:
     # false — AuditAspect umuman yuklanmaydi, hech narsa loglanmaydi
     enabled: true
-    # Har kecha 03:30 da o'chiriladi (0 — hech qachon). Q14: oddiy 180, moliyaviy 365 kun.
-    # Moliyaviy = amal PAYMENT/PAYMENT_CANCEL/REFUND yoki obyekt Payment/Payroll/Cash*/Balance/...
+    # Har kecha 03:30 da o'chiriladi (0 — hech qachon). 2026-12-13: oddiy ANNOTATION 365 kun, moliyaviy — abadiy.
+    # Moliyaviy = amal PAYMENT/PAYMENT_CANCEL/REFUND yoki obyekt Payment/Payroll/Cash*/Balance/Expense/BonusPenalty/...
     # (ro'yxat — AuditProperties.financialActions / financialEntityTypes).
-    retention-days: 180
-    financial-retention-days: 365
+    retention-days: ${APP_AUDIT_RETENTION_DAYS:365}
+    financial-retention-days: ${APP_AUDIT_FINANCIAL_RETENTION_DAYS:0}
+    # Asinxron yozish hovuzi (AuditRecorder): navbat to'lsa yozuv tashlanadi — WARN + crm.audit.records.dropped.
+    async-core-threads: 2
+    async-max-threads: 4
+    async-queue-capacity: 10000
+    # V99: umumiy HTTP audit qatlami (HttpAuditFilter) — har bir o'zgartiruvchi /api/** so'rov va eksport GET'lari.
+    # false — faqat @Audited yozuvlari (avvalgidek). HTTP manbali yozuvlar http-retention-days dan keyin o'chiriladi
+    # (0 — hech qachon); ANNOTATION yozuvlariga bu muddat tegmaydi. Istisnolar / eksport yo'llari ro'yxati —
+    # AuditProperties.excludePaths / exportPaths (bu yerda berilsa — standart ro'yxat to'liq almashtiriladi).
+    http-enabled: ${APP_AUDIT_HTTP_ENABLED:true}
+    http-retention-days: ${APP_AUDIT_HTTP_RETENTION_DAYS:365}
   upload:
     dir: /opt/crm/uploads
   # Oylik (docs/design/payroll-v2.md §11). cutover-date bo'sh — qo'llangan billing migratsiyasidan olinadi.

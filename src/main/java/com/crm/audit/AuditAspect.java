@@ -15,14 +15,9 @@ import org.springframework.core.DefaultParameterNameDiscoverer;
 import org.springframework.core.ParameterNameDiscoverer;
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
-import org.springframework.security.core.Authentication;
-import org.springframework.security.core.GrantedAuthority;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
-import org.springframework.web.context.request.RequestContextHolder;
-import org.springframework.web.context.request.ServletRequestAttributes;
 
 import java.lang.reflect.Method;
 import java.time.LocalDateTime;
@@ -47,6 +42,9 @@ import java.util.Map;
  *
  * <p>Foydalanuvchi, IP va User-Agent so'rov oqimida, sinxron olinadi — async oqimda
  * na SecurityContext, na HttpServletRequest mavjud bo'ladi.
+ *
+ * <p>Tayyor yozuv {@link AuditSink} ga beriladi: HTTP so'rov ichida u so'rov oxirigacha ushlanadi va
+ * {@link HttpAuditFilter} HTTP maydonlarini qo'shib saqlaydi (alohida HTTP yozuvi yaratilmaydi).
  */
 @Aspect
 @Component
@@ -55,13 +53,10 @@ import java.util.Map;
 @ConditionalOnProperty(prefix = "app.audit", name = "enabled", havingValue = "true", matchIfMissing = true)
 public class AuditAspect {
 
-    private static final int USER_AGENT_MAX = 255;
     private static final int SUMMARY_MAX = 500;
     private static final int LABEL_MAX = 255;
-    private static final int IP_MAX = 45;
-    private static final String ROLE_PREFIX = "ROLE_";
 
-    private final AuditRecorder auditRecorder;
+    private final AuditSink auditSink;
     private final ObjectMapper objectMapper;
 
     private final ExpressionParser parser = new SpelExpressionParser();
@@ -88,12 +83,12 @@ public class AuditAspect {
                 TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                     @Override
                     public void afterCommit() {
-                        auditRecorder.record(draft);
+                        auditSink.submit(draft);
                     }
                 });
             } else {
                 // Tranzaksiya allaqachon yopilgan (yoki umuman bo'lmagan)
-                auditRecorder.record(draft);
+                auditSink.submit(draft);
             }
         } catch (Exception e) {
             // Audit hech qachon asosiy amalni yiqitmaydi
@@ -130,19 +125,14 @@ public class AuditAspect {
         String role = AuditContext.takeUserRole();
 
         if (username == null) {
-            Authentication auth = SecurityContextHolder.getContext().getAuthentication();
-            if (auth != null && auth.getName() != null && !"anonymousUser".equals(auth.getName())) {
-                username = auth.getName();
-                role = auth.getAuthorities().stream()
-                    .map(GrantedAuthority::getAuthority)
-                    .filter(a -> a.startsWith(ROLE_PREFIX))
-                    .map(a -> a.substring(ROLE_PREFIX.length()))
-                    .findFirst()
-                    .orElse(null);
+            AuditRequests.Actor actor = AuditRequests.currentActor();
+            if (actor != null) {
+                username = actor.username();
+                role = actor.role();
             }
         }
 
-        HttpServletRequest request = currentRequest();
+        HttpServletRequest request = AuditRequests.currentRequest();
 
         return AuditLog.builder()
             .createdAt(LocalDateTime.now())
@@ -155,8 +145,10 @@ public class AuditAspect {
             .entityLabel(label)
             .summary(summary)
             .detailsJson(buildDetails())
-            .ipAddress(request != null ? clientIp(request) : null)
-            .userAgent(request != null ? trim(request.getHeader("User-Agent"), USER_AGENT_MAX) : null)
+            .ipAddress(AuditRequests.clientIp(request))
+            .userAgent(AuditRequests.userAgent(request))
+            .source(AuditSource.ANNOTATION)
+            .module(AuditModules.fromEntityType(audited.entity()))
             .build();
     }
 
@@ -207,54 +199,6 @@ public class AuditAspect {
         } catch (NumberFormatException e) {
             return null;
         }
-    }
-
-    private static HttpServletRequest currentRequest() {
-        if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes attrs) {
-            return attrs.getRequest();
-        }
-        return null;
-    }
-
-    /**
-     * Haqiqiy mijoz IP si. Ilova nginx ortida ishlaydi, shuning uchun
-     * {@code getRemoteAddr()} har doim proxy manzilini (127.0.0.1) qaytaradi.
-     *
-     * <p>Tartib: X-Forwarded-For dagi BIRINCHI manzil (zanjirdagi eng chekka
-     * mijoz) -> X-Real-IP -> getRemoteAddr().
-     */
-    private static String clientIp(HttpServletRequest request) {
-        String forwarded = firstForwardedFor(request.getHeader("X-Forwarded-For"));
-        if (forwarded != null) {
-            return trim(normalizeIp(forwarded), IP_MAX);
-        }
-        String realIp = request.getHeader("X-Real-IP");
-        if (realIp != null && !realIp.isBlank()) {
-            return trim(normalizeIp(realIp.trim()), IP_MAX);
-        }
-        return trim(normalizeIp(request.getRemoteAddr()), IP_MAX);
-    }
-
-    /** "203.0.113.9, 10.0.0.1, 127.0.0.1" -> "203.0.113.9" */
-    private static String firstForwardedFor(String header) {
-        if (header == null || header.isBlank()) {
-            return null;
-        }
-        int comma = header.indexOf(',');
-        String first = (comma > 0 ? header.substring(0, comma) : header).trim();
-        return first.isEmpty() ? null : first;
-    }
-
-    /** IPv6 localhost o'qishga noqulay — IPv4 shakliga keltiriladi. */
-    private static String normalizeIp(String ip) {
-        if (ip == null) {
-            return null;
-        }
-        String v = ip.trim();
-        if ("::1".equals(v) || "0:0:0:0:0:0:0:1".equals(v)) {
-            return "127.0.0.1";
-        }
-        return v;
     }
 
     private static String firstNonBlank(String a, String b) {

@@ -1,6 +1,7 @@
 package com.crm.service;
 
 import com.crm.audit.AuditAction;
+import com.crm.audit.AuditDiff;
 import com.crm.audit.Audited;
 import com.crm.billing.DebtorService;
 import com.crm.billing.PaymentBookingService;
@@ -87,6 +88,10 @@ public class PaymentService {
         label = "#result.studentName")
     public PaymentResponse createPayment(PaymentRequest request, String idempotencyKey) {
         PaymentBookingService.Booked booked = paymentBookingService.create(request, idempotencyKey);
+        if (!booked.replay()) {
+            // Audit: qabul qilingan to'lov tafsiloti (summa, usul, qismlar, davr, chek, chegirma)
+            AuditDiff.created(PaymentBookingService.auditState(booked.payment()));
+        }
         PaymentResponse response = toResponse(booked.payment());
         response.setLines(booked.lines());
         response.setPlanHash(booked.planHash());

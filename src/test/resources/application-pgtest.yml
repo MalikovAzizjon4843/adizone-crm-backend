@@ -80,6 +80,7 @@ spring:
         - classpath:db/migration/V96__payment_cash_terminal_split.sql
         - classpath:db/migration/V97__student_group_planned_end.sql
         - classpath:db/migration/V98__meta_ad_attribution.sql
+        - classpath:db/migration/V99__audit_http_layer.sql
         - classpath:pgtest-schema.sql
 
 app:

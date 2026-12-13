@@ -17,7 +17,10 @@ import java.time.LocalDateTime;
     @Index(name = "idx_audit_created", columnList = "created_at DESC"),
     @Index(name = "idx_audit_user", columnList = "user_id"),
     @Index(name = "idx_audit_entity", columnList = "entity_type, entity_id"),
-    @Index(name = "idx_audit_action", columnList = "action")
+    @Index(name = "idx_audit_action", columnList = "action"),
+    @Index(name = "idx_audit_module", columnList = "module"),
+    @Index(name = "idx_audit_success", columnList = "success"),
+    @Index(name = "idx_audit_source", columnList = "source")
 })
 @Getter
 @Setter
@@ -69,6 +72,40 @@ public class AuditLog {
 
     @Column(name = "user_agent", length = 255)
     private String userAgent;
+
+    // ── V99: umumiy HTTP audit qatlami (HttpAuditFilter) ─────────────────────────────────
+
+    /**
+     * {@code ANNOTATION} ({@code @Audited} servis amali) yoki {@code HTTP} (faqat so'rov qatlami yozgan).
+     * V99 dan oldingi yozuvlarda NULL — ANNOTATION deb hisoblanadi ({@link com.crm.audit.AuditSource}).
+     */
+    @Column(name = "source", length = 20)
+    private String source;
+
+    /** students, payments, cash, ... — {@link com.crm.audit.AuditModules}. Eski yozuvlarda NULL. */
+    @Column(name = "module", length = 40)
+    private String module;
+
+    @Column(name = "http_method", length = 10)
+    private String httpMethod;
+
+    /** Yo'l shabloni, query'siz: {@code /api/students/{id}/groups/{enrollmentId}}. */
+    @Column(name = "path", length = 255)
+    private String path;
+
+    @Column(name = "status_code")
+    private Integer statusCode;
+
+    /** Eski (V99 dan oldingi) yozuvlarda NULL — ular faqat commit bo'lgan amallar edi (true deb hisoblanadi). */
+    @Column(name = "success")
+    private Boolean success;
+
+    @Column(name = "duration_ms")
+    private Long durationMs;
+
+    /** So'rov qisqa mazmuni (JSON, ≤ 2 KB, maxfiy maydonlar niqoblangan) — {@link com.crm.audit.RequestSummaries}. */
+    @Column(name = "request_summary", columnDefinition = "TEXT")
+    private String requestSummary;
 
     @PrePersist
     protected void onCreate() {

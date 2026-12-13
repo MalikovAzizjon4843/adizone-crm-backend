@@ -1,6 +1,8 @@
 package com.crm.service;
 
 import com.crm.audit.AuditAction;
+import com.crm.audit.AuditContext;
+import com.crm.audit.AuditDiff;
 import com.crm.audit.Audited;
 import com.crm.dto.request.CashRegisterCreateDto;
 import com.crm.dto.request.ExpenseCreateDto;
@@ -709,6 +711,7 @@ public class CashRegisterService {
             null,
             category != null ? category : CashCategories.OTHER_INCOME);
 
+        auditCashTx(tx);
         return toTransactionDto(tx);
     }
 
@@ -878,6 +881,7 @@ public class CashRegisterService {
             null,
             category.getCode());
 
+        auditCashTx(tx);
         return toTransactionDto(tx);
     }
 
@@ -965,10 +969,50 @@ public class CashRegisterService {
         CashTransaction savedOut = cashTransactionRepository.save(outTx);
         // Kirim qatori chiqim qatoriga bog'lanadi — yo'nalish (IN) nomga emas, bog'lanishga tayanadi
         inTx.setRelatedTxId(savedOut.getId());
+        // Audit: qaysi kassadan qaysiga, summa va qismlar
+        AuditContext.entityId(savedOut.getId());
+        AuditContext.label(from.getName() + " → " + to.getName());
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("fromCashRegister", from.getName());
+        audit.put("toCashRegister", to.getName());
+        audit.put("amount", amount);
+        audit.put("paymentMethod", method);
+        audit.put("cashPart", parts.cashPart());
+        audit.put("cardPart", parts.cardPart());
+        audit.put("note", dto.getNote());
+        AuditDiff.created(audit);
         return List.of(
             toTransactionDto(savedOut),
             toTransactionDto(cashTransactionRepository.save(inTx))
         );
+    }
+
+    /** Audit: kassa yozuvi tafsiloti (null → qiymat) va odam o'qiydigan nom (kassa nomi). */
+    static void auditCashTx(CashTransaction tx) {
+        if (tx == null) {
+            return;
+        }
+        if (tx.getCashRegister() != null) {
+            AuditContext.label(tx.getCashRegister().getName());
+        }
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("transactionId", tx.getId());
+        audit.put("cashRegister", tx.getCashRegister() != null ? tx.getCashRegister().getName() : null);
+        audit.put("type", tx.getType());
+        audit.put("amount", tx.getAmount());
+        audit.put("paymentMethod", tx.getPaymentMethod());
+        audit.put("cashPart", tx.getCashPart());
+        audit.put("cardPart", tx.getCardPart());
+        audit.put("category", tx.getCategory());
+        audit.put("transactionName", tx.getTransactionName());
+        audit.put("note", tx.getNote());
+        audit.put("transactionDate", tx.getTransactionDate());
+        audit.put("periodMonth", tx.getPeriodMonth());
+        audit.put("student", tx.getStudent() != null
+            ? tx.getStudent().getFirstName() + " " + tx.getStudent().getLastName() : null);
+        audit.put("teacher", tx.getTeacher() != null
+            ? tx.getTeacher().getFirstName() + " " + tx.getTeacher().getLastName() : null);
+        AuditDiff.created(audit);
     }
 
     // ------------------------------------------------------------------
