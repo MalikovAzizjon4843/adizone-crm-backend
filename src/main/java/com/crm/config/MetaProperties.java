@@ -78,6 +78,23 @@ public class MetaProperties {
     /** Graph so'rovining kutish vaqti (soniya). */
     private int requestTimeoutSeconds = 20;
 
+    // -- Reklama atributsiyasi (V98, MetaAdAttributionService) --
+
+    /** Ruxsat yo'q / topilmadi natijasi shuncha soat keshda turadi — har lidda qayta so'ralmaydi. */
+    private int attributionNegativeCacheHours = 24;
+
+    /** So'rovlar chegarasi (xato 4/17/32/613/80000+) — shuncha marta qayta urinish. */
+    private int attributionMaxRetries = 3;
+
+    /** Qayta urinish oldidan kutish: {@code backoff × 2^urinish} ms. */
+    private long attributionBackoffMs = 2000;
+
+    /** Backfill'da Graph so'rovlari orasidagi pauza (ms) — chegaraga yaqinlashmaslik uchun. */
+    private long attributionRequestDelayMs = 200;
+
+    /** Backfill bir chaqiruvda ko'pi bilan shuncha lid (qolgani keyingi chaqiruvda). */
+    private int attributionBackfillLimit = 500;
+
     public String graphUrl(String path) {
         String base = graphBaseUrl != null ? graphBaseUrl : "https://graph.facebook.com";
         String version = apiVersion != null ? apiVersion : "v21.0";

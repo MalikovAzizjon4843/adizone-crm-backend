@@ -49,7 +49,12 @@ public class MetaGraphClient {
     private static final String QUESTION_FIELDS =
         "id,name,status,locale,questions{key,label,type,options}";
     private static final String LEAD_FIELDS =
-        "id,created_time,form_id,ad_id,adset_id,campaign_id,platform,field_data";
+        "id,created_time,form_id,ad_id,adset_id,campaign_id,platform,is_organic,field_data";
+    /** Reklama atributsiyasi nomlari bilan — {@code ads_read} kerak (V98). */
+    static final String ATTRIBUTION_FIELDS =
+        "ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic";
+    /** Faqat ID lar — {@code leads_retrieval} yetarli. */
+    static final String ATTRIBUTION_ID_FIELDS = "ad_id,adset_id,campaign_id,form_id,platform,is_organic";
     private static final String LEAD_LIST_FIELDS =
         "id,created_time,field_data,ad_id,platform";
 
@@ -204,6 +209,40 @@ public class MetaGraphClient {
     public record LeadPage(List<JsonNode> leads, String nextCursor) {
     }
 
+    // -- Reklama atributsiyasi (V98) ---------------------------------------
+
+    /**
+     * Lidning reklama atributlari. {@code withNames = true} — nomlar bilan ({@code ads_read} kerak), aks holda faqat
+     * ID lar. Avval sahifa tokeni; ruxsat xatosida (10 / 2xx) va System User tokeni sozlangan bo'lsa — u bilan qayta
+     * (reklama hisobi odatda System User ga biriktiriladi, sahifaga emas).
+     */
+    public JsonNode getLeadAttribution(String leadgenId, boolean withNames) {
+        URI uri = uri("/" + leadgenId, "fields", withNames ? ATTRIBUTION_FIELDS : ATTRIBUTION_ID_FIELDS);
+        try {
+            return get(uri, getPageAccessToken());
+        } catch (MetaApiException e) {
+            String system = properties.getSystemUserToken();
+            if (!e.isPermission() || system == null || system.isBlank()) {
+                throw e;
+            }
+            return get(uri, system);
+        }
+    }
+
+    /** Reklama creative rasmi ({@code creative{thumbnail_url}}) — System User tokeni bilan, {@code ads_read} kerak. */
+    public JsonNode getAdCreative(String adId) {
+        URI uri = uri("/" + adId, "fields", "id,name,creative{thumbnail_url}");
+        return get(uri, requireSystemToken());
+    }
+
+    /**
+     * System User tokenining ruxsatlari ({@code GET /me/permissions}): {@code data[] = {permission, status}}.
+     * Token qiymati javobga ham, logga ham tushmaydi.
+     */
+    public JsonNode getPermissions() {
+        return get(uri("/me/permissions"), requireSystemToken());
+    }
+
     // -- Obuna ------------------------------------------------------------
 
     /** {@code POST /{pageId}/subscribed_apps} - leadgen obunasini yoqadi. */
@@ -325,6 +364,7 @@ public class MetaGraphClient {
         if (error != null && !error.isNull()) {
             int code = error.path("code").asInt(0);
             String subcode = error.path("error_subcode").asText("");
+            int subcodeValue = error.path("error_subcode").asInt(0);
             String message = error.path("message").asText("noma'lum xato");
             if (code == MetaApiException.CODE_INVALID_TOKEN) {
                 invalidatePageToken();
@@ -332,7 +372,7 @@ public class MetaGraphClient {
             throw new MetaApiException(
                 "Meta xatosi " + code + (subcode.isBlank() ? "" : "/" + subcode)
                     + ": " + message,
-                code, 0);
+                code, 0, subcodeValue);
         }
         return node;
     }

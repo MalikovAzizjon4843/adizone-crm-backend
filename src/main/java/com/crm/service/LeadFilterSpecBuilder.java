@@ -104,6 +104,8 @@ public class LeadFilterSpecBuilder {
 
         formats(f.getFormat(), parts);
         rejectReasons(f.getRejectReasons(), parts);
+        metaIds(f.getAds(), "metaAdId", parts);
+        metaIds(f.getCampaigns(), "metaCampaignId", parts);
 
         Specification<Lead> spec = Specification.where(null);
         for (Specification<Lead> part : parts) {
@@ -216,6 +218,26 @@ public class LeadFilterSpecBuilder {
             }
             if (none) {
                 or.add(cb.isNull(root.get("format")));
+            }
+            return cb.or(or.toArray(Predicate[]::new));
+        });
+    }
+
+    /** Meta reklama / kampaniya ID lari (aynan) va/yoki {@code none} — ID si yo'q lidlar (V98). */
+    private void metaIds(List<String> raw, String attribute, List<Specification<Lead>> parts) {
+        List<String> values = split(raw);
+        if (values.isEmpty()) {
+            return;
+        }
+        boolean none = values.stream().anyMatch(NONE::equalsIgnoreCase);
+        List<String> ids = values.stream().filter(v -> !NONE.equalsIgnoreCase(v)).map(String::trim).distinct().toList();
+        parts.add((root, query, cb) -> {
+            List<Predicate> or = new ArrayList<>();
+            if (!ids.isEmpty()) {
+                or.add(root.get(attribute).in(ids));
+            }
+            if (none) {
+                or.add(cb.isNull(root.get(attribute)));
             }
             return cb.or(or.toArray(Predicate[]::new));
         });

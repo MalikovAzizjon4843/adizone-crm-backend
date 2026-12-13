@@ -127,6 +127,42 @@ public class Lead {
     @Column(name = "meta_raw_json", columnDefinition = "TEXT")
     private String metaRawJson;
 
+    // ── Reklama atributsiyasi (V98, MetaAdAttributionService) ──
+    /** Lid kelgan reklama (Graph {@code ad_id}; webhook'da {@code adgroup_id}). */
+    @Column(name = "meta_ad_id", length = 64)
+    private String metaAdId;
+
+    /** Reklama nomi — {@code ads_read} bo'lsa; aks holda null (keyin backfill). */
+    @Column(name = "meta_ad_name", length = 255)
+    private String metaAdName;
+
+    @Column(name = "meta_adset_id", length = 64)
+    private String metaAdsetId;
+
+    @Column(name = "meta_adset_name", length = 255)
+    private String metaAdsetName;
+
+    @Column(name = "meta_campaign_id", length = 64)
+    private String metaCampaignId;
+
+    @Column(name = "meta_campaign_name", length = 255)
+    private String metaCampaignName;
+
+    /** {@code fb} / {@code ig} / ... — Graph {@code platform}. */
+    @Column(name = "meta_platform", length = 20)
+    private String metaPlatform;
+
+    /** Organik (reklamasiz) lid — Graph {@code is_organic}. */
+    @Column(name = "meta_is_organic")
+    private Boolean metaIsOrganic;
+
+    /** FULL | IDS_ONLY | NOT_FOUND | ERROR; null — hali urinilmagan. */
+    @Column(name = "meta_attribution_status", length = 20)
+    private String metaAttributionStatus;
+
+    @Column(name = "meta_attributed_at")
+    private LocalDateTime metaAttributedAt;
+
     // ── Direktor dashboardi voronkasi (director-dashboard §1.1, G2): birinchi kirish, write-once ──
     @Column(name = "contacted_at")
     private LocalDateTime contactedAt;

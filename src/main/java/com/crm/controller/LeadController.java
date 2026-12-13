@@ -73,6 +73,7 @@ public class LeadController {
     private final TaskService taskService;
     private final LeadHardDeleteService leadHardDeleteService;
     private final LeadAccessService leadAccessService;
+    private final com.crm.service.MetaAdOptionsService metaAdOptionsService;
 
     /** Ochiq forma — sinf darajasidagi rol tekshiruvi bu yerda bekor qilinadi. */
     @PostMapping("/public")
@@ -157,6 +158,16 @@ public class LeadController {
      * filtrli kanbanga mos keladi ({@link LeadFilter}). {@code stages} / {@code stageId} / {@code categories} berilsa
      * faqat shu ustunlar qaytadi. Parametrsiz chaqiruv avvalgidek ishlaydi.
      */
+    /**
+     * Filtr uchun Meta reklamalari va kampaniyalari (V98), lid soni bilan; {@code withoutAd} — reklamasiz Meta lidlari.
+     * Doira ro'yxat bilan bir xil (SALES_MANAGER — o'z lidlari). Filtr: {@code ?ads=<ad_id>&campaigns=<campaign_id>},
+     * {@code none} — reklamasiz.
+     */
+    @GetMapping(value = "/ad-options")
+    public ResponseEntity<ApiResponse<com.crm.dto.response.MetaAdDtos.AdOptions>> adOptions() {
+        return ResponseEntity.ok(ApiResponse.success(metaAdOptionsService.options()));
+    }
+
     @GetMapping("/kanban-stats")
     public ResponseEntity<ApiResponse<LeadKanbanStatsResponse>> getKanbanStats(@ModelAttribute LeadFilter filter) {
         return ResponseEntity.ok(ApiResponse.success(leadService.getKanbanStats(filter)));

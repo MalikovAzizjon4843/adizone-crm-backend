@@ -54,6 +54,7 @@ public class BillingFixtures {
         "cash_handover_lines", "cash_handovers", "cash_register_members", "cash_registers", "bonus_penalties", "attendance", "student_status_history",
         "student_groups", "students", "group_schedule_days", "timetable", "groups", "courses", "teachers",
         "billing_held_applications", "billing_job_runs", "billing_migration_runs", "audit_logs",
+        "meta_webhook_events", "meta_ads",
         "lead_assignments", "lead_status_history", "lead_comments", "lead_notes", "tasks", "leads",
         "holidays", "lesson_exceptions", "director_daily_stats", "director_digest_log",
         "payroll", "salary_rule_kpi_tiers", "salary_rules", "teacher_kpi_monthly",

@@ -67,6 +67,17 @@ public class AnalyticsController {
      * qatorlari — oy boshida faol, yangi, ko'chib kelgan/ketgan, bitirgan, sabab bilan/sababsiz ketgan, muzlatilgan,
      * oy oxirida, yo'qotilgan, bo'lishi mumkin edi, keyingi oyga o'tganlar %, yo'qotilgan tushum. Kesh 60 s.
      */
+    /**
+     * Meta reklamalari bo'yicha (V98): davrda yaratilgan Meta lidlari reklama ({@code ad_id}) bo'yicha — lidlar,
+     * o'quvchiga aylanganlar, to'laganlar, tushum, konversiya %. {@code NONE} — reklamasiz (organik / ID yo'q).
+     */
+    @GetMapping(value = "/leads-by-ad")
+    public ResponseEntity<ApiResponse<com.crm.dto.response.MetaAdDtos.AdReport>> leadsByAd(
+            @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
+        return ResponseEntity.ok(ApiResponse.success(sourceAnalyticsService.leadsByAd(from, to)));
+    }
+
     @GetMapping("/student-flow")
     public ResponseEntity<ApiResponse<StudentFlowDtos.Report>> studentFlow(
             @RequestParam(name = "month", required = false) String month,

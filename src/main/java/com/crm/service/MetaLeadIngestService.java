@@ -187,6 +187,9 @@ public class MetaLeadIngestService {
             .converted(false)
             .metaLeadgenId(payload.leadgenId())
             .metaFormId(payload.formId())
+            // Reklama ID lari darhol (Graph lidida bor); nomlar — MetaAdAttributionService
+            .metaAdId(blankToNull(payload.adId()))
+            .metaPlatform(blankToNull(payload.platform()))
             .metaRawJson(payload.rawJson())
             .build();
 
@@ -213,6 +216,10 @@ public class MetaLeadIngestService {
             saved.getId(), payload.leadgenId(), payload.formId(), saved.getStatus());
         return new IngestResult(Outcome.CREATED, saved.getId(),
             form == null ? "Forma topilmadi — lid NEW bosqichida yaratildi" : null);
+    }
+
+    private static String blankToNull(String value) {
+        return value != null && !value.isBlank() ? value.trim() : null;
     }
 
     // -- Ajratish ---------------------------------------------------------

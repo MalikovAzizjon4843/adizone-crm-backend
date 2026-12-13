@@ -6,7 +6,9 @@ import com.crm.dashboard.AnalyticsDtos.SourceReport;
 import com.crm.dashboard.AnalyticsDtos.SourceRow;
 import com.crm.dashboard.AnalyticsDtos.StudentSourceRow;
 import com.crm.dashboard.AnalyticsDtos.StudentsBySource;
+import com.crm.dto.response.MetaAdDtos;
 import com.crm.entity.Lead;
+import com.crm.entity.MetaAd;
 import com.crm.entity.MetaLeadForm;
 import com.crm.entity.Student;
 import com.crm.entity.enums.PaymentStatus;
@@ -97,6 +99,79 @@ public class SourceAnalyticsService {
         rows.sort(unknownLast(SourceRow::key, Comparator.comparingLong(SourceRow::leads).reversed()
             .thenComparing(SourceRow::key)));
         return new SourceReport(f, t, g, withImported, total.row("TOTAL", null), rows);
+    }
+
+    /**
+     * Meta reklamalari bo'yicha (V98): davrda yaratilgan Meta lidlari ({@code meta_leadgen_id} bor) {@code ad_id}
+     * bo'yicha — lidlar, o'quvchiga aylanganlar, to'laganlar (kamida bitta PAID, cash &gt; 0), tushum, konversiya %.
+     * Reklamasiz (organik / ID si yo'q) — {@code NONE} qatori, oxirida. Nomlar — lid ustunlari, bo'lmasa {@code meta_ads}
+     * keshi. Davr qoidasi {@link #sources} bilan bir xil.
+     */
+    @Transactional(readOnly = true)
+    public MetaAdDtos.AdReport leadsByAd(LocalDate from, LocalDate to) {
+        LocalDate today = LocalDate.now(billingClock);
+        LocalDate f = from != null ? from : (to != null ? to : today).withDayOfMonth(1);
+        LocalDate t = to != null ? to : (f.isAfter(today) ? f : today);
+        if (t.isBefore(f) || ChronoUnit.DAYS.between(f, t) + 1 > DashboardPeriod.MAX_CUSTOM_DAYS) {
+            throw CodedException.badRequest("analytics.period.invalid", DashboardPeriod.MAX_CUSTOM_DAYS);
+        }
+        List<Lead> cohort = queries.leadsCreated(f.atStartOfDay(), t.plusDays(1).atStartOfDay()).stream()
+            .filter(l -> l.getMetaLeadgenId() != null && !l.getMetaLeadgenId().isBlank())
+            .toList();
+        Map<Long, Student> students = queries.studentsByLead(cohort.stream().map(Lead::getId).toList());
+        java.util.Set<Long> payers = new java.util.HashSet<>();
+        Map<Long, BigDecimal> revenueByStudent = new HashMap<>();
+        loadPayments(students.values().stream().map(Student::getId).toList(), today, payers, revenueByStudent);
+
+        Map<String, Acc> byAd = new LinkedHashMap<>();
+        Map<String, Lead> sample = new HashMap<>();
+        Acc total = new Acc();
+        for (Lead l : cohort) {
+            String key = l.getMetaAdId() != null && !l.getMetaAdId().isBlank() ? l.getMetaAdId().trim() : "NONE";
+            Student s = students.get(l.getId());
+            boolean converted = s != null || l.getConvertedAt() != null;
+            boolean paid = s != null && payers.contains(s.getId());
+            BigDecimal revenue = s != null ? revenueByStudent.getOrDefault(s.getId(), BigDecimal.ZERO) : BigDecimal.ZERO;
+            byAd.computeIfAbsent(key, k -> new Acc()).add(l.getVisitedAt() != null, converted, paid, revenue);
+            total.add(l.getVisitedAt() != null, converted, paid, revenue);
+            Lead prev = sample.get(key);
+            if (prev == null || (prev.getMetaAdName() == null && l.getMetaAdName() != null)) {
+                sample.put(key, l);
+            }
+        }
+        Map<String, MetaAd> ads = new HashMap<>();
+        List<String> adIds = byAd.keySet().stream().filter(k -> !"NONE".equals(k)).toList();
+        if (!adIds.isEmpty()) {
+            queries.em().createQuery("SELECT a FROM MetaAd a WHERE a.adId IN :ids", MetaAd.class)
+                .setParameter("ids", adIds).getResultList().forEach(a -> ads.put(a.getAdId(), a));
+        }
+        List<MetaAdDtos.AdRow> rows = new ArrayList<>();
+        byAd.forEach((key, acc) -> {
+            Lead l = sample.get(key);
+            MetaAd ad = ads.get(key);
+            rows.add(adRow(key, acc,
+                firstNonBlank(l != null ? l.getMetaAdName() : null, ad != null ? ad.getAdName() : null),
+                firstNonBlank(l != null ? l.getMetaAdsetName() : null, ad != null ? ad.getAdsetName() : null),
+                firstNonBlank(l != null ? l.getMetaCampaignId() : null, ad != null ? ad.getCampaignId() : null),
+                firstNonBlank(l != null ? l.getMetaCampaignName() : null, ad != null ? ad.getCampaignName() : null),
+                ad != null ? ad.getThumbnailUrl() : null));
+        });
+        rows.sort(Comparator.comparing((MetaAdDtos.AdRow r) -> "NONE".equals(r.key()))
+            .thenComparing(Comparator.comparingLong(MetaAdDtos.AdRow::leads).reversed())
+            .thenComparing(MetaAdDtos.AdRow::key));
+        return new MetaAdDtos.AdReport(f, t,
+            adRow("TOTAL", total, null, null, null, null, null), rows);
+    }
+
+    private static MetaAdDtos.AdRow adRow(String key, Acc acc, String adName, String adsetName,
+                                                              String campaignId, String campaignName, String thumbnail) {
+        return new MetaAdDtos.AdRow(key, adName, adsetName, campaignId, campaignName, thumbnail,
+            acc.leads, acc.converted, acc.firstPayments, acc.revenue, Ratios.percent(acc.converted, acc.leads),
+            Ratios.percent(acc.firstPayments, acc.leads));
+    }
+
+    private static String firstNonBlank(String a, String b) {
+        return a != null && !a.isBlank() ? a : (b != null && !b.isBlank() ? b : null);
     }
 
     @Transactional(readOnly = true)

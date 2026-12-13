@@ -10,6 +10,43 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-13, 3-qism): Meta lidlari — qaysi reklama (video) orqali kelgani (V98)
+
+**Migratsiya** `V98__meta_ad_attribution.sql` (V97 dan keyin, qo'lda, idempotent):
+`leads.meta_ad_id / meta_ad_name / meta_adset_id / meta_adset_name / meta_campaign_id / meta_campaign_name /
+meta_platform / meta_is_organic / meta_attribution_status / meta_attributed_at` (+ `ad_id`, `campaign_id` indekslari);
+yangi `meta_ads` jadvali — reklama nomlari keshi (`ad_id` PK, nomlar, `thumbnail_url`, `names_status`,
+`thumbnail_status`, `*_checked_at`, `updated_at`). Mavjud lidlar o'zgarmaydi — to'ldirish backfill bilan.
+Ruxsatlar bo'yicha yo'riqnoma: [docs/ops/meta-permissions.md](../ops/meta-permissions.md).
+
+**Qoidalar** (`service/MetaAdAttributionService.java`):
+1. Yangi lid (webhook → `MetaLeadProcessingService.processOne`): lid saqlangach `GET /{leadgen_id}?fields=ad_id,ad_name,
+   adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic`. `ad_id` va `platform` ingest'da darhol yoziladi.
+   Atributsiya xatosi lidga va event holatiga ta'sir qilmaydi.
+2. Nomlar `ads_read` talab qiladi. Ruxsat xatosi (10 / 200–299) → avval System User tokeni bilan qayta; baribir
+   bo'lmasa — faqat ID lar (`meta_attribution_status = IDS_ONLY`), nomlar keyin backfill bilan.
+3. Kesh `meta_ads`: nomi ma'lum reklama uchun Graph'ga borilmaydi; "ruxsat yo'q" natijasi 24 soat eslab qolinadi
+   (`meta.attribution-negative-cache-hours`). Creative rasmi (`creative{thumbnail_url}`) — reklama bo'yicha bir marta.
+4. Status: `FULL` (nomlar bilan), `IDS_ONLY`, `NOT_FOUND` (Graph'da lid yo'q: 100/33, 803), `ERROR`; `null` — urinilmagan.
+5. Chegara (4/17/32/613/80000–80014): `backoff × 2ⁿ` kutib `max-retries` marta qayta; tugamasa backfill to'xtaydi.
+6. Token / sir logga, javobga, bazaga yozilmaydi (token faqat `Authorization` sarlavhasida).
+
+**Yangi va o'zgargan endpointlar**
+
+| Metod | Yo'l | Rol | Izoh |
+|---|---|---|---|
+| POST | `/api/admin/meta/backfill-ad-attribution?dryRun=true&onlyMissing=true&limit=` | SA | `controller/MetaAttributionController.java`. `dryRun` (standart) — Graph o'qiladi, bazaga yozilmaydi. Javob `BackfillReport {dryRun, onlyMissing, candidates, processed, updated, noPermission, notFound, errors, graphCalls, cacheHits, stoppedByRateLimit, remaining, rows[≤100] {leadId, leadgenId, outcome: UPDATED/IDS_ONLY/NOT_FOUND/ERROR, adId, adName, campaignName, message}}` |
+| GET | `/api/admin/meta/permissions` | SA | System User tokeni ruxsatlari (`/me/permissions`): `{checked, error, permissions[] {permission, status: granted/declined/missing, required, purpose}, canReadLeads, canReadAdNames}` |
+| GET | `/api/leads/ad-options` | SA, ADMIN, SALES_HEAD, SALES_MANAGER | `controller/LeadController.java`. `{ads[] {adId, adName, adsetId, adsetName, campaignId, campaignName, thumbnailUrl, leads}, campaigns[] {campaignId, campaignName, leads}, withoutAd}` — lid soni bo'yicha kamayish; doira ro'yxat bilan bir xil (SALES_MANAGER — o'z lidlari); nom lid ustunidan, bo'lmasa keshdan |
+| GET | `/api/leads?ads=&campaigns=` | (avvalgidek) | `LeadFilter.ads[]`, `campaigns[]` — vergul yoki takroriy parametr; `none` — reklamasiz / kampaniyasiz (organik va qo'lda yaratilgan lidlar ham). Boshqa filtrlar bilan AND |
+| GET | `/api/leads`, `/api/leads/{id}` (javob) | — | `LeadResponse` ga: `metaAdId, metaAdName, metaAdsetId, metaAdsetName, metaCampaignId, metaCampaignName, metaPlatform, metaIsOrganic, metaAttributionStatus` (Meta bo'lmagan lidda `null`) |
+| GET | `/api/analytics/leads-by-ad?from=&to=` | SA, ADMIN | `controller/AnalyticsController.java` → `SourceAnalyticsService.leadsByAd`. Davrda yaratilgan Meta lidlari (`meta_leadgen_id` bor) `ad_id` bo'yicha: `{from, to, total, rows[] {key (ad_id yoki NONE), adName, adsetName, campaignId, campaignName, thumbnailUrl, leads, converted, paid, revenue, conversionPercent, paidPercent}}`. `converted` — o'quvchiga aylangan; `paid` — kamida bitta PAID (cash > 0) to'lov; davr va 400 qoidasi `/sources` bilan bir xil; `NONE` oxirida |
+
+**Sozlamalar** (`meta.*`, ixtiyoriy): `attribution-negative-cache-hours` (24), `attribution-max-retries` (3),
+`attribution-backoff-ms` (2000), `attribution-request-delay-ms` (200), `attribution-backfill-limit` (500).
+
+**Testlar**: `service/MetaAdAttributionTest` (6) — Graph `@MockBean`.
+
 ## Yangilanishlar (2026-12-13, 2-qism): o'qishni guruh tugashidan oldin tugatish (V97)
 
 O'quvchi guruh tugashidan oldin ketadi. Misol: to'lov kuni har oyning 5-i, o'quvchi 15.01 da tugatadi.

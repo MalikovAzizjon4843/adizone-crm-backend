@@ -28,6 +28,21 @@ public interface LeadRepository extends JpaRepository<Lead, Long>, JpaSpecificat
     Optional<Lead> findByMetaLeadgenId(String metaLeadgenId);
 
     /**
+     * Reklama atributsiyasi backfill nomzodlari (V98): {@code meta_leadgen_id} bor lidlar. {@code all = false} —
+     * faqat to'liq bo'lmaganlar (status NULL / IDS_ONLY / ERROR); NOT_FOUND va FULL qayta so'ralmaydi.
+     */
+    @Query(value = """
+        SELECT l.id FROM Lead l
+        WHERE l.metaLeadgenId IS NOT NULL
+          AND (:all = true OR l.metaAttributionStatus IS NULL
+               OR l.metaAttributionStatus NOT IN ('FULL', 'NOT_FOUND'))
+        ORDER BY l.id
+        """)
+    List<Long> findMetaAttributionCandidates(
+        @Param(value = "all") boolean all,
+        org.springframework.data.domain.Pageable pageable);
+
+    /**
      * Shu telefon bilan yaqinda kelgan OCHIQ lidlar — Meta takroriy
      * murojaatini aniqlash uchun.
      *

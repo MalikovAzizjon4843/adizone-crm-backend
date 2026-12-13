@@ -1414,6 +1414,15 @@ public class LeadService {
                 .rejectedAt(lead.getRejectedAt())
                 .createdAt(lead.getCreatedAt())
                 .updatedAt(lead.getUpdatedAt())
+                .metaAdId(lead.getMetaAdId())
+                .metaAdName(lead.getMetaAdName())
+                .metaAdsetId(lead.getMetaAdsetId())
+                .metaAdsetName(lead.getMetaAdsetName())
+                .metaCampaignId(lead.getMetaCampaignId())
+                .metaCampaignName(lead.getMetaCampaignName())
+                .metaPlatform(lead.getMetaPlatform())
+                .metaIsOrganic(lead.getMetaIsOrganic())
+                .metaAttributionStatus(lead.getMetaAttributionStatus())
                 .build();
     }
 

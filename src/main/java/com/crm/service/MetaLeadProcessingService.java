@@ -40,6 +40,7 @@ public class MetaLeadProcessingService {
     private final MetaGraphClient graphClient;
     private final MetaFormSyncService formSyncService;
     private final MetaEventWorker worker;
+    private final MetaAdAttributionService attributionService;
 
     @Scheduled(fixedDelay = 15_000L)
     public void processPending() {
@@ -86,6 +87,8 @@ public class MetaLeadProcessingService {
             MetaLeadPayload payload = MetaLeadPayload.from(
                 node, snapshot.formId(), node.toString());
             worker.persist(eventId, payload);
+            // Reklama atributsiyasi (V98) — lid saqlangandan keyin; xatosi lidga ta'sir qilmaydi (o'zi ushlaydi)
+            attributionService.attributeNewLead(payload.leadgenId(), node);
         } catch (MetaApiException e) {
             if (e.isInvalidToken()) {
                 // Kesh allaqachon tozalangan (MetaGraphClient.parse) —

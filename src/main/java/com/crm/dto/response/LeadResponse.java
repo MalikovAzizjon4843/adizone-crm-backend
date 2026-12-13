@@ -68,4 +68,17 @@ public class LeadResponse {
     private LocalDateTime rejectedAt;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
+
+    // ── Meta reklama atributsiyasi (V98) — Meta bo'lmagan lidda hammasi null ──
+    private String metaAdId;
+    private String metaAdName;
+    private String metaAdsetId;
+    private String metaAdsetName;
+    private String metaCampaignId;
+    private String metaCampaignName;
+    /** {@code fb} / {@code ig} / ... */
+    private String metaPlatform;
+    private Boolean metaIsOrganic;
+    /** FULL | IDS_ONLY | NOT_FOUND | ERROR; null — urinilmagan. */
+    private String metaAttributionStatus;
 }

@@ -48,6 +48,10 @@ public class LeadFilter {
     private List<String> format = new ArrayList<>();
     /** Rad etish sababi id lari va/yoki {@code none} — sababsiz rad etilganlar. Faqat REJECTED bosqichidagi lidlar. */
     private List<String> rejectReasons = new ArrayList<>();
+    /** Meta reklama {@code ad_id} lari va/yoki {@code none} — reklamasiz (organik / qo'lda / noma'lum). V98. */
+    private List<String> ads = new ArrayList<>();
+    /** Meta kampaniya {@code campaign_id} lari va/yoki {@code none}. V98. */
+    private List<String> campaigns = new ArrayList<>();
 
     // ── Eski (o'zgarishsiz) ─────────────────────────────────────────────
     private String status;
