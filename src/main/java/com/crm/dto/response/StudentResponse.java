@@ -59,13 +59,36 @@ public class StudentResponse {
     private LocalDate studentSince;
 
     // ── Joriy guruh yo'q bo'lsa (chiqib ketgan / muzlatilgan) — oxirgi guruh ──
-    /** Oxirgi yopilgan yozilmaning guruhi; joriy guruh bo'lsa yoki yozilma yo'q bo'lsa null. */
+    /** Oxirgi yopilgan (muzlatilgan ham) yozilmaning guruhi; joriy guruh bo'lsa yoki yozilma yo'q bo'lsa null. */
     private LastGroup lastGroup;
-    /** Oxirgi yozilma yopilgan kun ({@code leave_date ?? exit_date}). */
-    private LocalDate leftAt;
+    /** {@link #lastGroup} yozilmasining yopilish sababi (muzlatish ham — {@code FROZEN}). */
     private ExitReasonCode exitReasonCode;
     /** {@link ExitReasonCode#getLabel()} — o'zbekcha nomi. */
     private String exitReasonLabel;
+
+    // ── Chiqish / muzlatish sanalari ({@code com.crm.service.StudentExitDates}) ──
+    /**
+     * Oxirgi chiqish sanasi ({@code leave_date ?? exit_date}) — muzlatish EMAS. Faqat ochiq (faol yoki muzlatilgan)
+     * yozilmasi qolmagan o'quvchida; aks holda null.
+     */
+    private LocalDate leftAt;
+    /** {@link #leftAt} yozilmasining sababi (kod + nomi). */
+    private LeftReason leftReason;
+    /** {@link #leftAt} yozilmasining guruhi. */
+    private String leftGroupName;
+    /** Joriy muzlatish sanasi — hozir muzlatilgan yozilmalarning eng kechgisi; yo'q bo'lsa null. */
+    private LocalDate frozenAt;
+    /** {@link #frozenAt} yozilmasining guruhi. */
+    private String frozenGroupName;
+
+    @Data
+    @Builder
+    @NoArgsConstructor
+    @AllArgsConstructor
+    public static class LeftReason {
+        private ExitReasonCode code;
+        private String label;
+    }
 
     @Data
     @Builder

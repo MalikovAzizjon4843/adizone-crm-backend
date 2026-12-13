@@ -72,6 +72,7 @@ public class StudentService {
     private final com.crm.billing.StudentStatusService studentStatusService;
     private final StudentRosterService studentRosterService;
     private final jakarta.persistence.EntityManager entityManager;
+    private final EnrollmentAudit enrollmentAudit;
 
     @Transactional(readOnly = true)
     public PageResponse<StudentResponse> getAllStudents(int page, int size, String search, StudentStatus status) {
@@ -116,16 +117,46 @@ public class StudentService {
     public PageResponse<StudentResponse> getAllStudents(int page, int size, String search, StudentStatus status,
                                                         String source, Boolean trial, Long lastTeacherId,
                                                         LocalDate sinceFrom, LocalDate sinceTo) {
+        return getAllStudents(page, size, search, status, source, trial, lastTeacherId, sinceFrom, sinceTo,
+            null, null, null, null);
+    }
+
+    /**
+     * {@code leftFrom}/{@code leftTo} — {@code leftAt}, {@code frozenFrom}/{@code frozenTo} — {@code frozenAt}
+     * ({@link StudentExitDates}) oralig'i, ikkala chegara kiradi, teskari oraliq — 400. Saralash: {@code status=LEFT}
+     * — {@code leftAt DESC}, {@code status=FROZEN} — {@code frozenAt DESC} (sanasizlar oxirida), qolganlari —
+     * {@code createdAt DESC}.
+     */
+    @Transactional(readOnly = true)
+    public PageResponse<StudentResponse> getAllStudents(int page, int size, String search, StudentStatus status,
+                                                        String source, Boolean trial, Long lastTeacherId,
+                                                        LocalDate sinceFrom, LocalDate sinceTo,
+                                                        LocalDate leftFrom, LocalDate leftTo,
+                                                        LocalDate frozenFrom, LocalDate frozenTo) {
         validateSinceRange(sinceFrom, sinceTo);
+        validateExitRanges(leftFrom, leftTo, frozenFrom, frozenTo);
         Pageable pageable = PageRequest.of(page, size, Sort.by("createdAt").descending());
         Page<Student> studentPage;
 
         var teacherScope = teacherAccessService.resolveTeacherScope();
         boolean sinceFiltered = sinceFrom != null || sinceTo != null;
-        if ((source != null && !source.isBlank()) || trial != null || lastTeacherId != null || sinceFiltered) {
-            studentPage = studentRepository.findAll(
-                filterSpec(search, status, source, trial, teacherScope.map(t -> t.getId()).orElse(null),
-                    lastTeacherId).and(StudentSince.between(sinceFrom, sinceTo)), pageable);
+        boolean exitFiltered = leftFrom != null || leftTo != null || frozenFrom != null || frozenTo != null;
+        boolean exitSorted = status == StudentStatus.LEFT || status == StudentStatus.FROZEN;
+        if ((source != null && !source.isBlank()) || trial != null || lastTeacherId != null || sinceFiltered
+                || exitFiltered || exitSorted) {
+            var spec = filterSpec(search, status, source, trial, teacherScope.map(t -> t.getId()).orElse(null),
+                    lastTeacherId)
+                .and(StudentSince.between(sinceFrom, sinceTo))
+                .and(StudentExitDates.leftBetween(leftFrom, leftTo))
+                .and(StudentExitDates.frozenBetween(frozenFrom, frozenTo));
+            if (status == StudentStatus.LEFT) {
+                spec = spec.and(StudentExitDates.orderByLeftAtDesc());
+                pageable = PageRequest.of(page, size);
+            } else if (status == StudentStatus.FROZEN) {
+                spec = spec.and(StudentExitDates.orderByFrozenAtDesc());
+                pageable = PageRequest.of(page, size);
+            }
+            studentPage = studentRepository.findAll(spec, pageable);
         } else if (teacherScope.isPresent()) {
             Long teacherId = teacherScope.get().getId();
             if (search != null && !search.isBlank()) {
@@ -433,12 +464,15 @@ public class StudentService {
             ? request.getReason().trim() : "TRANSFERRED";
         String note = request.getNote();
 
+        StudentStatus statusBefore = student.getStatus();
         if (request.getFromGroupId() != null) {
-            enrollmentLifecycleService.transfer(studentId, request.getFromGroupId(), toGroup,
-                request.getStudyFormat(), reason, note, null);
+            EnrollmentLifecycleService.Transfer moved = enrollmentLifecycleService.transfer(studentId,
+                request.getFromGroupId(), toGroup, request.getStudyFormat(), reason, note, null);
+            enrollmentAudit.transfer(student, statusBefore, moved.from(), moved.from().getPaymentStartDate(),
+                moved.to(), moved.moved(), request.getReason(), note);
         } else {
             LocalDate joinDate = billingStatusService.today();
-            studentGroupRepository.save(StudentGroup.builder()
+            StudentGroup added = studentGroupRepository.save(StudentGroup.builder()
                 .student(student)
                 .group(toGroup)
                 .joinDate(joinDate)
@@ -451,6 +485,7 @@ public class StudentService {
                 .build());
             studentGroupRepository.flush();
             billingSnapshotService.refreshStudentFully(studentId);
+            enrollmentAudit.transfer(student, statusBefore, null, null, added, null, request.getReason(), note);
         }
 
         StudentStatusHistory history = new StudentStatusHistory();
@@ -556,6 +591,9 @@ public class StudentService {
         paymentScheduleService.recalculateForStudent(student);
 
         student = findById(student.getId());
+        enrollmentAudit.enroll(student, null, sg);
+        com.crm.audit.AuditContext.summary("Yangi o'quvchi guruhga qo'shildi: "
+            + EnrollmentAudit.label(student, group.getGroupName()));
         return toResponse(student);
     }
 
@@ -586,10 +624,19 @@ public class StudentService {
     }
 
     @Transactional
+    @Audited(action = AuditAction.UPDATE, entity = "StudentGroup",
+        summary = "'To''lov boshlanish sanasi o''zgartirildi'",
+        entityId = "#studentId")
     public StudentDetailResponse updatePaymentStartDate(Long studentId, Long groupId,
             LocalDate paymentStartDate, Boolean isTrial) {
+        // Eski qiymatlar — reanchor shu (managed) entity'ni o'zgartirishidan OLDIN
+        Map<Long, EnrollmentAudit.AnchorState> before = new HashMap<>();
+        for (StudentGroup open : studentGroupRepository.findActiveByStudentId(studentId)) {
+            before.put(open.getId(), EnrollmentAudit.anchorState(open));
+        }
         // Billing v2 (§3.6): langar o'zgarishi — ustma-ust davr bo'lsa 409 billing.anchor.overlap
-        enrollmentLifecycleService.reanchor(studentId, groupId, paymentStartDate, isTrial);
+        StudentGroup sg = enrollmentLifecycleService.reanchor(studentId, groupId, paymentStartDate, isTrial);
+        enrollmentAudit.reanchor(findById(studentId), before.get(sg.getId()), sg);
         return getStudentById(studentId);
     }
 
@@ -631,9 +678,25 @@ public class StudentService {
      */
     @Transactional(readOnly = true)
     public Map<String, Object> getStudentStats(LocalDate sinceFrom, LocalDate sinceTo) {
+        return getStudentStats(sinceFrom, sinceTo, null, null, null, null);
+    }
+
+    /**
+     * Holat kartalari — ro'yxat bilan bir xil sana filtrlari ({@link StudentSince#between},
+     * {@link StudentExitDates#leftBetween}, {@link StudentExitDates#frozenBetween}); birortasi berilsa barcha sonlar
+     * shu o'quvchilar bo'yicha. Teskari oraliq — 400.
+     */
+    @Transactional(readOnly = true)
+    public Map<String, Object> getStudentStats(LocalDate sinceFrom, LocalDate sinceTo,
+                                               LocalDate leftFrom, LocalDate leftTo,
+                                               LocalDate frozenFrom, LocalDate frozenTo) {
         validateSinceRange(sinceFrom, sinceTo);
-        if (sinceFrom != null || sinceTo != null) {
-            return studentStatsWithin(StudentSince.between(sinceFrom, sinceTo));
+        validateExitRanges(leftFrom, leftTo, frozenFrom, frozenTo);
+        if (sinceFrom != null || sinceTo != null || leftFrom != null || leftTo != null
+                || frozenFrom != null || frozenTo != null) {
+            return studentStatsWithin(StudentSince.between(sinceFrom, sinceTo)
+                .and(StudentExitDates.leftBetween(leftFrom, leftTo))
+                .and(StudentExitDates.frozenBetween(frozenFrom, frozenTo)));
         }
         Map<StudentStatus, Long> byStatus = new java.util.EnumMap<>(StudentStatus.class);
         for (Object[] row : studentRepository.countGroupedByStatus()) {
@@ -737,6 +800,12 @@ public class StudentService {
         }
         cq.groupBy(root.get(attribute));
         return entityManager.createQuery(cq).getResultList();
+    }
+
+    private static void validateExitRanges(LocalDate leftFrom, LocalDate leftTo,
+                                           LocalDate frozenFrom, LocalDate frozenTo) {
+        StudentExitDates.validateRange(leftFrom, leftTo, "leftFrom", "leftTo");
+        StudentExitDates.validateRange(frozenFrom, frozenTo, "frozenFrom", "frozenTo");
     }
 
     private static void validateSinceRange(LocalDate from, LocalDate to) {
@@ -951,10 +1020,12 @@ public class StudentService {
         Map<Long, StudentGroup> currentGroups = loadCurrentGroups(ids);
         List<Long> withoutGroup = ids.stream().filter(id -> !currentGroups.containsKey(id)).toList();
         Map<Long, StudentGroup> lastGroups = studentRosterService.lastClosedEnrollments(withoutGroup);
+        Map<Long, StudentExitDates.Dates> exits = StudentExitDates.load(studentGroupRepository, ids);
         List<StudentResponse> out = new ArrayList<>(students.size());
         for (Student s : students) {
             StudentResponse r = toResponse(s, currentGroups.get(s.getId()));
             r.setStudentSince(since.get(s.getId()));
+            applyExitDates(r, exits.getOrDefault(s.getId(), StudentExitDates.Dates.NONE));
             StudentGroup last = lastGroups.get(s.getId());
             if (last != null && last.getGroup() != null) {
                 Group g = last.getGroup();
@@ -964,7 +1035,6 @@ public class StudentService {
                     .teacherId(g.getTeacher() != null ? g.getTeacher().getId() : null)
                     .teacherName(StudentRosterService.teacherName(g.getTeacher()))
                     .build());
-                r.setLeftAt(StudentRosterService.closedOn(last));
                 com.crm.entity.enums.ExitReasonCode code = StudentRosterService.exitCode(last);
                 r.setExitReasonCode(code);
                 r.setExitReasonLabel(code != null ? code.getLabel() : null);
@@ -972,6 +1042,21 @@ public class StudentService {
             out.add(r);
         }
         return out;
+    }
+
+    /** {@link StudentExitDates} natijasi javobga (leftAt, leftReason, leftGroupName, frozenAt, frozenGroupName). */
+    private static void applyExitDates(StudentResponse r, StudentExitDates.Dates d) {
+        r.setLeftAt(d.leftAt());
+        if (d.left() != null) {
+            com.crm.entity.enums.ExitReasonCode code = d.leftReasonCode();
+            r.setLeftReason(code != null
+                ? StudentResponse.LeftReason.builder().code(code).label(code.getLabel()).build() : null);
+            r.setLeftGroupName(d.left().getGroup() != null ? d.left().getGroup().getGroupName() : null);
+        }
+        r.setFrozenAt(d.frozenAt());
+        if (d.frozen() != null) {
+            r.setFrozenGroupName(d.frozen().getGroup() != null ? d.frozen().getGroup().getGroupName() : null);
+        }
     }
 
     private StudentResponse toResponse(Student s, StudentGroup currentGroup) {
@@ -1180,6 +1265,9 @@ public class StudentService {
             .paymentStartDate(sg.getPaymentStartDate())
             .frozenFrom(sg.getFrozenFrom())
             .isTrial(sg.getIsTrial())
+            .plannedEndDate(sg.getPlannedEndDate())
+            .plannedEndAmount(sg.getPlannedEndAmount())
+            .plannedEndComment(sg.getPlannedEndComment())
             .build();
     }
 
@@ -1287,8 +1375,11 @@ public class StudentService {
         entityId = "#studentId")
     public FreezeStudentResponse freezeStudent(Long studentId, FreezeStudentRequest request) {
         FreezeStudentRequest r = request != null ? request : new FreezeStudentRequest();
-        return enrollmentLifecycleService.freeze(studentId, r.getGroupId(), r.getFreezeDate(),
+        StudentStatus statusBefore = studentRepository.findById(studentId).map(Student::getStatus).orElse(null);
+        FreezeStudentResponse result = enrollmentLifecycleService.freeze(studentId, r.getGroupId(), r.getFreezeDate(),
             r.getReason(), r.getNote());
+        enrollmentAudit.freeze(findById(studentId), statusBefore, result, r.getReason(), r.getNote());
+        return result;
     }
 
     /**
@@ -1300,8 +1391,13 @@ public class StudentService {
         summary = "'O''quvchi muzlatishdan chiqarildi'",
         entityId = "#studentId")
     public StudentDetailResponse unfreezeStudent(Long studentId, UnfreezeStudentRequest request) {
-        findById(studentId);
-        enrollmentLifecycleService.unfreeze(studentId, request.getGroupId(), request.getPaymentStartDate());
+        Student student = findById(studentId);
+        StudentStatus statusBefore = student.getStatus();
+        EnrollmentAudit.FrozenState was = enrollmentAudit.captureFrozen(
+            studentGroupRepository.findByStudentId(studentId), request.getGroupId());
+        StudentGroup sg = enrollmentLifecycleService.unfreeze(studentId, request.getGroupId(),
+            request.getPaymentStartDate());
+        enrollmentAudit.unfreeze(student, statusBefore, was, sg);
         return getStudentById(studentId);
     }
 

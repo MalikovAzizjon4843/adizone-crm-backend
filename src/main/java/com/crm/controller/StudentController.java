@@ -39,6 +39,7 @@ public class StudentController {
     private final ImportService importService;
     private final RefundPayoutService refundPayoutService;
     private final com.crm.billing.TransferAdvisor transferAdvisor;
+    private final com.crm.billing.PlannedEndService plannedEndService;
 
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<StudentResponse>>> getAllStudents(
@@ -54,9 +55,22 @@ public class StudentController {
             java.time.LocalDate sinceFrom,
             @RequestParam(name = "sinceTo", required = false)
             @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
-            java.time.LocalDate sinceTo) {
+            java.time.LocalDate sinceTo,
+            @RequestParam(name = "leftFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate leftFrom,
+            @RequestParam(name = "leftTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate leftTo,
+            @RequestParam(name = "frozenFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate frozenFrom,
+            @RequestParam(name = "frozenTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate frozenTo) {
         return ResponseEntity.ok(ApiResponse.success(
-            studentService.getAllStudents(page, size, search, status, source, trial, lastTeacherId, sinceFrom, sinceTo)));
+            studentService.getAllStudents(page, size, search, status, source, trial, lastTeacherId, sinceFrom, sinceTo,
+                leftFrom, leftTo, frozenFrom, frozenTo)));
     }
 
     @GetMapping("/{id}/groups")
@@ -71,11 +85,20 @@ public class StudentController {
         return ResponseEntity.ok(ApiResponse.success(studentService.getArchivedStudents()));
     }
 
-    /** Har muzlatilgan yozilma: frozenFrom, guruh, ledger qoldig'i; o'quvchi bo'yicha jami. */
+    /**
+     * Har muzlatilgan yozilma: frozenFrom, guruh, ledger qoldig'i; o'quvchi bo'yicha jami. {@code frozenFrom}/
+     * {@code frozenTo} — o'quvchining {@code frozenDate} (= ro'yxatdagi {@code frozenAt}) oralig'i, chegaralar kiradi.
+     */
     @GetMapping("/frozen")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ACCOUNTANT')")
-    public ResponseEntity<ApiResponse<List<FrozenStudentResponse>>> getFrozenStudents() {
-        return ResponseEntity.ok(ApiResponse.success(studentRosterService.getFrozenStudents()));
+    public ResponseEntity<ApiResponse<List<FrozenStudentResponse>>> getFrozenStudents(
+            @RequestParam(name = "frozenFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate frozenFrom,
+            @RequestParam(name = "frozenTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate frozenTo) {
+        return ResponseEntity.ok(ApiResponse.success(studentRosterService.getFrozenStudents(frozenFrom, frozenTo)));
     }
 
     @GetMapping("/{id:\\d+}")
@@ -211,6 +234,38 @@ public class StudentController {
                 id, request.getGroupId(), request.getPaymentStartDate(), request.getIsTrial())));
     }
 
+    /**
+     * O'qishni tugatish sanasi (V97) — dry-run: oxirgi davr dars kunlari, soni, dars narxi, yangi summa, hozirgi hisob
+     * bilan farq, qayta hisoblanadigan / yoziladigan davrlar. {@code date} berilmasa — bekor qilish preview'i.
+     */
+    @GetMapping(value = "/{id:\\d+}/groups/{enrollmentId:\\d+}/planned-end/preview")
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public ResponseEntity<ApiResponse<PlannedEndDtos.Preview>> previewPlannedEnd(
+            @PathVariable(name = "id") Long id,
+            @PathVariable(name = "enrollmentId") Long enrollmentId,
+            @RequestParam(name = "date", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate date,
+            @RequestParam(name = "manualAmount", required = false) java.math.BigDecimal manualAmount) {
+        return ResponseEntity.ok(ApiResponse.success(plannedEndService.preview(id, enrollmentId, date, manualAmount)));
+    }
+
+    /**
+     * O'qishni tugatish sanasini o'rnatish / o'zgartirish / olib tashlash ({@code date = null}). Oxirgi davr darslar
+     * bo'yicha (yoki qo'lda — {@code manualAmount}, izoh majburiy); yozilgan davr farqi PERIOD_REFUND / PERIOD_CHARGE
+     * bilan; sana bugun yoki o'tgan bo'lsa yozilma shu so'rovda yopiladi.
+     */
+    @PatchMapping(value = "/{id:\\d+}/groups/{enrollmentId:\\d+}/planned-end")
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public ResponseEntity<ApiResponse<PlannedEndDtos.Result>> updatePlannedEnd(
+            @PathVariable(name = "id") Long id,
+            @PathVariable(name = "enrollmentId") Long enrollmentId,
+            @Valid @RequestBody com.crm.dto.request.PlannedEndRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("O'qishni tugatish sanasi saqlandi",
+            plannedEndService.apply(id, enrollmentId, request.getDate(), request.getManualAmount(),
+                request.getComment())));
+    }
+
     @DeleteMapping("/{id}")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public ResponseEntity<ApiResponse<Void>> deleteStudent(@PathVariable Long id) {
@@ -299,15 +354,36 @@ public class StudentController {
             java.time.LocalDate sinceFrom,
             @RequestParam(name = "sinceTo", required = false)
             @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
-            java.time.LocalDate sinceTo) {
-        return ResponseEntity.ok(ApiResponse.success(studentService.getStudentStats(sinceFrom, sinceTo)));
+            java.time.LocalDate sinceTo,
+            @RequestParam(name = "leftFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate leftFrom,
+            @RequestParam(name = "leftTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate leftTo,
+            @RequestParam(name = "frozenFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate frozenFrom,
+            @RequestParam(name = "frozenTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate frozenTo) {
+        return ResponseEntity.ok(ApiResponse.success(
+            studentService.getStudentStats(sinceFrom, sinceTo, leftFrom, leftTo, frozenFrom, frozenTo)));
     }
 
-    // Ketgan o'quvchilar (LEFT, GRADUATED): oxirgi guruh, chiqish sanasi va sababi bilan
+    // Ketgan o'quvchilar (LEFT, GRADUATED): oxirgi guruh, chiqish sanasi va sababi bilan.
+    // leftFrom/leftTo — leaveDate (= ro'yxatdagi leftAt) oralig'i, chegaralar kiradi.
     @GetMapping("/left")
     public ResponseEntity<ApiResponse<List<LeftStudentResponse>>> getLeftStudents(
-            @RequestParam(name = "lastTeacherId", required = false) Long lastTeacherId) {
-        return ResponseEntity.ok(ApiResponse.success(studentRosterService.getLeftStudents(lastTeacherId)));
+            @RequestParam(name = "lastTeacherId", required = false) Long lastTeacherId,
+            @RequestParam(name = "leftFrom", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate leftFrom,
+            @RequestParam(name = "leftTo", required = false)
+            @org.springframework.format.annotation.DateTimeFormat(iso = org.springframework.format.annotation.DateTimeFormat.ISO.DATE)
+            java.time.LocalDate leftTo) {
+        return ResponseEntity.ok(ApiResponse.success(
+            studentRosterService.getLeftStudents(lastTeacherId, leftFrom, leftTo)));
     }
 
     // Probniy o'quvchilar (TRIAL payment status)

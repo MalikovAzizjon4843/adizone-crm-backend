@@ -26,7 +26,11 @@ public final class GroupEndDateDtos {
      */
     public record Recalc(Long periodId, Long studentGroupId, LocalDate start, LocalDate end,
                          BigDecimal oldAmount, BigDecimal newAmount, BigDecimal diff,
-                         Integer oldLessons, Integer newLessons, BigDecimal lessonPrice, Long chargeTxId) {
+                         Integer oldLessons, Integer newLessons, BigDecimal lessonPrice, Long chargeTxId,
+                         /** Yangi summa qo'lda belgilangan (o'qishni tugatish, V97). */
+                         boolean manual,
+                         /** Samarali tugash sanasi (guruh {@code end_date} va o'quvchining tugatish sanasidan kichigi). */
+                         LocalDate endDate) {
     }
 
     /**
@@ -39,7 +43,9 @@ public final class GroupEndDateDtos {
                             LocalDate debtSinceAfter, String statusBefore, String statusAfter,
                             boolean debtorBefore, boolean debtorAfter,
                             LocalDate nextPaymentDateBefore, LocalDate nextPaymentDateAfter,
-                            BigDecimal nextPaymentAmountAfter) {
+                            BigDecimal nextPaymentAmountAfter,
+                            /** O'quvchining o'qishni tugatish sanasi (V97); samarali tugash — ikkalasidan kichigi. */
+                            LocalDate plannedEndDate, LocalDate effectiveEndDate) {
     }
 
     public record ImpactTotals(int enrollments, int affected, int periods, int recalculated, BigDecimal amount,

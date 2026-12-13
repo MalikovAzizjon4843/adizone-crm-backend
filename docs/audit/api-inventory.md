@@ -10,6 +10,110 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-13, 2-qism): o'qishni guruh tugashidan oldin tugatish (V97)
+
+O'quvchi guruh tugashidan oldin ketadi. Misol: to'lov kuni har oyning 5-i, o'quvchi 15.01 da tugatadi.
+Ilgari 05.01 da to'liq oylik yozilardi. Endi 05.01–15.01 darslari × dars narxi yoziladi, yoki qo'lda belgilangan summa.
+Shu formula guruh `end_date` (V81) uchun ham ishlaydi: ikkalasi bitta funksiyada (`billing/AccrualCalculator.java:216 periodCharge`).
+
+**Migratsiya V97** (`db/migration/V97__student_group_planned_end.sql`, qo'lda, V96 dan keyin, idempotent):
+
+- `student_groups.planned_end_date` — oxirgi o'qish kuni.
+- `student_groups.planned_end_amount` — oxirgi davr summasi qo'lda.
+- `student_groups.planned_end_comment` — izoh.
+- `billing_periods.manual_amount` — `BOOLEAN NOT NULL DEFAULT FALSE`.
+- CHECK `ck_student_groups_planned_end_amount`: summa ≥ 0 va faqat sana bilan.
+- Partial indeks `idx_student_groups_planned_end`.
+- Mavjud yozuvlar o'zgarmaydi.
+
+**Qoidalar**
+
+| # | Qoida |
+|---|---|
+| 1 | Samarali tugash `E = min(planned_end_date, groups.end_date)`. `E` kuni yoki keyin boshlanadigan davr ochilmaydi (R3 bilan bir xil). |
+| 2 | `period_start ≤ E < period_end` bo'lsa, oxirgi davr summasi = `min(c, darsNarxi × darslar[period_start, E])`. Langar panjarasidagi `period_end` o'zgarmaydi (zanjir, muzlatish, re-anchor uchun). Hisoblangan oraliq preview'da `billedUntil`. |
+| 3 | Darslar guruh jadvali bo'yicha (`GroupScheduleService.isLessonDay`). Bayramlar, CANCELLED va MOVED (asl kun) chiqariladi; EXTRA va MOVED (yangi kun) qo'shiladi. Jadvalsiz guruhda oxirgi davr to'liq `c` bo'ladi. |
+| 4 | Dars narxi: `student_groups.lesson_price > 0` bo'lsa `uzs(lesson_price × (100 − d) / 100)`, aks holda `uzs(c / billing.lessons_per_month)` (standart 12). `c` — chegirmali oylik. Yaxlitlash: butun so'm, HALF_UP. |
+| 5 | Qo'lda summa (SA/ADMIN, izoh majburiy, `0 ≤ summa ≤ c`) darslar hisobining o'rniga yoziladi. `billing_periods.manual_amount = true`. |
+| 6 | Davr allaqachon yozilgan bo'lsa, farq asl PERIOD_CHARGE ga bog'lanadi (`related_tx_id`, effective = davr boshi): kamaysa PERIOD_REFUND, oshsa PERIOD_CHARGE. Davr `amount` yangilanadi, holati CHARGED qoladi (V81 qayta hisobi bilan bir xil). To'lovlar va kassaga tegilmaydi. |
+| 7 | `planned_end_date` kuni yozilma yopiladi: `is_active = false`, `leave_date = exit_date = sana`, `exit_reason_code = GRADUATED` ("Bitirdi"), `exit_notes = izoh`, status tarixiga yozuv qo'shiladi. Sana bugun yoki o'tgan bo'lsa PATCH ichida yopiladi, aks holda kunlik billing job'da (`BillingJobService`, accrual'dan keyin). Ortiqcha to'lov balansda qoladi. |
+| 8 | Bekor qilish (`date: null`): maydonlar tozalanadi, yozilgan oxirgi davr to'liq `c` ga qaytariladi (PERIOD_CHARGE farq). |
+| 9 | Cheklovlar: faqat faol va muzlatilmagan yozilma (aks holda 409 `plannedEnd.notActive`). `sana ≥ join_date`, `sana ≤ groups.end_date`, `sana ≥` oxirgi yozilgan davr boshi (400). Muzlatilgan yozilmani job yopmaydi. |
+| 10 | Guruh tugash sanasida yozilmalar avtomatik yopilmaydi (avvalgi qoida). Faqat summa shu qoida bo'yicha hisoblanadi. |
+
+**Endpointlar** (`controller/StudentController.java`, SA/ADMIN)
+
+| Metod | Yo'l | Tavsif |
+|---|---|---|
+| GET | `/api/students/{id}/groups/{enrollmentId}/planned-end/preview?date=&manualAmount=` | Dry-run, hech narsa yozmaydi. Javob: `lastPeriod`, `recalculated` (yozilgan davrlar farqi), `plannedPeriods` (bugungacha yoziladigan davrlar), `balanceBefore/After`, `closesNow`, `warnings`. `lastPeriod` maydonlari: `start`, `end`, `billedUntil`, `lessonDays[]`, `lessons`, `lessonPrice`, `lessonPriceSource`, `fullAmount`, `byLessons`, `manualAmount`, `newAmount`, `currentAmount`, `diff`, `action` (REFUND / CHARGE / NONE / PLANNED). `warnings`: PER_LESSON, TRIAL, NO_SCHEDULE, GROUP_ENDS_EARLIER, NO_PERIOD. `date` berilmasa — bekor qilish preview'i. |
+| PATCH | `/api/students/{id}/groups/{enrollmentId}/planned-end` | Tana `{date, manualAmount?, comment}`, `date: null` — bekor qilish. Javob: `recalculated`, `periods`, `closed`, `closedOn`, `balance`. Audit: UPDATE StudentGroup, `entityId` = o'quvchi, `entityLabel` = "F.I.Sh. — guruh". Changes: `plannedEndDate`, `manualAmount`, `comment`, `lastPeriod`, `lastPeriodAmount`, `lessons`, `lessonPrice`, `refundAmount`/`chargeAmount`, `exitDate`, `exitReasonCode`. |
+
+Boshqa o'zgarishlar:
+
+- `GET /api/students/{id}` va `GET /api/students/{id}/groups`: `GroupSummary` ga `plannedEndDate`, `plannedEndAmount`, `plannedEndComment` qo'shildi.
+- `GET /api/groups/{id}/end-date-impact`: `ImpactRow` ga `plannedEndDate` va `effectiveEndDate` qo'shildi. `Recalc` ga `manual` va `endDate` qo'shildi.
+- Keyingi to'lov sanasi va summasi, qarzdorlar, kutilayotgan to'lovlar va to'lov preview'i samarali tugashni hisobga oladi.
+
+Xato kodlari: `plannedEnd.notActive` (409), `plannedEnd.beforeJoin`, `plannedEnd.afterGroupEnd`, `plannedEnd.beforeCurrentPeriod`,
+`plannedEnd.comment.required`, `plannedEnd.manualAmount.negative|noDate|notMonthly|noPeriod|tooLarge` (400).
+
+## Yangilanishlar (2026-12-13): chiqqan / muzlatilgan o'quvchilar sana bo'yicha, yozilma amallari audit tafsiloti
+
+Migratsiya **yo'q** (sanalar hisoblanadi, saqlanmaydi; eski audit yozuvlari o'zgarmaydi, backfill yo'q). Testlar:
+`billing/StudentExitDatesTest`, `billing/EnrollmentAuditTest`.
+
+**Chiqish / muzlatish sanasi** (`service/StudentExitDates.java`, yagona qoida — `StudentSince` kabi; Java va Criteria
+ko'rinishi bir joyda). Yozilma: **muzlatilgan** — `EnrollmentLifecycleService.isFrozen` (`frozen_from` bor yoki nofaol va
+`exit_reason = 'FROZEN'`); **ochiq** — `is_active = true` yoki muzlatilgan; **chiqilgan** — qolganlari (ko'chirish,
+sabab bilan chiqarish, muzlatilgandan keyin yakunlash — `closeFrozen`).
+
+- **`leftAt`** — ochiq yozilmasi QOLMAGAN o'quvchida chiqilgan yozilmalarning oxirgisi (`leave_date ?? exit_date`, bir
+  kunda — katta id). Aynan `StudentStatusService.derive` LEFT/GRADUATED/SUSPENDED ni chiqaradigan yozilma. Muzlatish
+  sanasi **kirmaydi**; ochiq yozilma bor (faol yoki muzlatilgan) — `null`.
+- **`frozenAt`** — hozir muzlatilgan yozilmalarning ENG KECHGI kuni (`frozen_from ?? leave_date ?? exit_date`) — o'quvchi
+  FROZEN ga o'tgan kun. Boshqa guruhi faol bo'lsa ham to'ldiriladi ("Muzlatilganlar" sahifasi kabi); yo'q — `null`.
+
+| Endpoint | Rollar | O'zgarish |
+|---|---|---|
+| `GET /api/students` | o'zgarmagan | Javobda yangi **`leftReason`** `{code, label}`, **`leftGroupName`**, **`frozenAt`**, **`frozenGroupName`**; **`leftAt`** endi yuqoridagi qoida (avval joriy guruhi yo'q o'quvchida oxirgi yopilgan yozilma — muzlatilgani ham; muzlatilgan o'quvchida muzlatish sanasi chiqardi). `lastGroup`, `exitReasonCode`, `exitReasonLabel` — avvalgidek (muzlatilgan ham). Yangi query **`leftFrom`**, **`leftTo`**, **`frozenFrom`**, **`frozenTo`** (`yyyy-MM-dd`, ikkala chegara KIRADI, boshqa filtrlar bilan VA); teskari oraliq — **400**. Saralash: **`status=LEFT` — `leftAt DESC`**, **`status=FROZEN` — `frozenAt DESC`** (sanasizlar oxirida, keyin `createdAt DESC, id DESC`); qolganlari — `createdAt DESC` |
+| `GET /api/students/stats` | SA, A | Yangi query `leftFrom`, `leftTo`, `frozenFrom`, `frozenTo` (+ `sinceFrom/sinceTo`) — barcha kartalar shu o'quvchilar bo'yicha (ro'yxat filtri bilan bir xil); teskari oraliq — 400 |
+| `GET /api/students/left` | o'zgarmagan | Yangi query `leftFrom`, `leftTo` — `leaveDate` bo'yicha (chegaralar kiradi, teskari — 400). Qator yozilmasi endi `StudentExitDates.lastLeft` (`leaveDate` = ro'yxatdagi `leftAt`); u yo'q bo'lsa (eski / nomuvofiq ma'lumot) — avvalgidek oxirgi yopilgan |
+| `GET /api/students/frozen` | SA, A, ACC | Yangi query `frozenFrom`, `frozenTo` — o'quvchi qatoridagi `frozenDate` bo'yicha (= ro'yxatdagi `frozenAt`; muzlatilgan yozilmasiz eski qatorda — avvalgi zaxira sana). Chegaralar kiradi, teskari — 400 |
+
+> Diagnoz: o'quvchi holati — `billing/StudentStatusService.derive` (faol yozilma → ACTIVE; faol yo'q, muzlatilgan bor →
+> FROZEN; ochiq yo'q → oxirgi yopilgan (muzlatilmagan) yozilma sababi bo'yicha LEFT/GRADUATED/SUSPENDED). Sanalar
+> `student_groups` da: `leave_date`/`exit_date` (chiqish, muzlatishda ham to'ldiriladi), `exit_reason_code`/`exit_reason`,
+> `frozen_from` (muzlatish; qaytarilganda null). Ro'yxatdagi eski `leftAt` (`StudentRosterService.lastClosedEnrollments`)
+> muzlatilgan yozilmani ham "oxirgi yopilgan" deb olardi; sana filtri va LEFT/FROZEN saralashi yo'q edi.
+
+**Audit tafsiloti** (`service/EnrollmentAudit.java`, `@Audited` metod ichidan `AuditContext` ga). Har yozuvda
+`details_json.changes[]` (`{field, old, new}`; ma'lumot maydoni — `old = null`), **`entityLabel` = "F.I.Sh. — guruh"**
+(ko'chirishda "F.I.Sh. — A → B"), **`entityId` = o'quvchi id** (avval `StudentGroup` yozuvlarida guruh id — "Guruhdagi
+o'quvchi #3" shundan), dinamik `summary`. `studentStatus` — holat o'zgargan bo'lsa.
+
+| Amal | Audit | `changes` maydonlari |
+|---|---|---|
+| `POST /api/students/{id}/freeze` | `UPDATE` Student | `studentGroupId`, `group`, `freezeDate`, `reason`, `note`, `refundAmount` (qaytarilgan), `balance` (oldin → keyin), `debt` (qarz qolsa), `studentStatus` |
+| `POST /api/students/{id}/unfreeze` | `UPDATE` Student | `studentGroupId`, `group`, `frozenFrom` (→ null), `freezeReason` (→ null), `note` (→ null), `paymentStartDate` (eski → yangi), `balance`, `studentStatus` |
+| `POST /api/groups/{g}/remove-student`, `DELETE /api/groups/{g}/students/{s}` | `DELETE` StudentGroup | `studentGroupId`, `group`, `exitDate`, `exitReasonCode`, `exitReasonLabel`, `reason` (matn kodga teng bo'lmasa), `notes`, `balance` (yozilmada qolgan, ledger), `studentStatus` |
+| `POST /api/groups/students` | `CREATE` StudentGroup | `studentGroupId`, `group` (null → nomi), `joinDate`, `paymentStartDate`, `isTrial`, `paymentType`, `studentStatus` |
+| `POST /api/groups/{id}/students/create-and-add` (yangi o'quvchi + guruh) | `CREATE` Student | yuqoridagi bilan bir xil |
+| `POST /api/students/{id}/transfer-group` | `UPDATE` Student | `fromStudentGroupId`, `studentGroupId`, `group` (A → B), `paymentStartDate` (A → B), `joinDate`, `exitDate`, `movedBalance`, `reason`, `note`, `studentStatus`. `fromGroupId` siz — `group` null → B |
+| `PATCH /api/students/{id}/payment-start-date` | **YANGI** `UPDATE` StudentGroup (avval audit yo'q edi) | `studentGroupId`, `group`, `paymentStartDate` (eski → yangi), `isTrial` (o'zgargan bo'lsa) |
+
+> Diagnoz — `@Audited` bo'lib `changes` YOZMAYDIGAN amallar (admin panel "O'zgarishlar tafsiloti saqlanmaydi"): Student —
+> `createStudent`, `updateStudent`, `deleteStudent`, `ImportService.importStudents`, `LeadService.convertToStudent`,
+> `BookGiftService.give`, `RefundPayoutService.payout`; StudentGroup/Student — yuqoridagi jadvaldagilar (endi bor);
+> Group — `createGroup`, `updateStatus`, `deleteGroup`, `GroupPromotionService.promote`; Balance — `manualAdjust`,
+> `transferBetweenGroups`; Payment — `createPayment`; Lead — `createLead*`, `createFromCall`, `addComment`,
+> `LeadImportService.execute/deleteBatch`; User — `createUser`, `createForTeacher`, `resetPassword`, `setPassword`,
+> `updateAvatar`, `login`; Task — `create`; Payroll — `generate`, `recalculate`, `delete`, `approve`, `markAsPaid`;
+> kassa (`CashRegisterService`, `CashHandoverService`), kitoblar (`BookReceipt/Sale/Catalog`), `ContractService`
+> (`generateForStudent`, `deleteContract`, shablonlar), `ExamService.register`, `AttendanceService.markAttendance`,
+> `NoticeService.deleteNotice`, `LeadStageService.create/reorder`, `LeadRejectReasonService.create`,
+> `LessonSubstitutionService.create/bulk`, `MiniAppLinkRequestService.approve/reject`, `TelegramAdminController.setWebhook`.
+> Bu safar faqat o'quvchi yozilmasi amallari tuzatildi; qolganlari — alohida.
+
 ## Yangilanishlar (2026-12-07, 3-qism): "Naqd + terminal" — bitta to'lov ikki usulda (V96)
 
 Misol: 700 000 = 400 000 naqd + 300 000 terminal. Migratsiya: `db/migration/V96__payment_cash_terminal_split.sql` (qo'lda, idempotent).

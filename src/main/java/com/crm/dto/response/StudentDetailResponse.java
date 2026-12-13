@@ -92,6 +92,11 @@ public class StudentDetailResponse {
         private LocalDate paymentStartDate;
         private LocalDate frozenFrom;
         private Boolean isTrial;
+        /** O'qishni tugatish sanasi (V97) — shu kuni yozilma yopiladi; null — yo'q. */
+        private LocalDate plannedEndDate;
+        /** Oxirgi davr summasi qo'lda; null — darslar bo'yicha. */
+        private BigDecimal plannedEndAmount;
+        private String plannedEndComment;
     }
 
     @Data

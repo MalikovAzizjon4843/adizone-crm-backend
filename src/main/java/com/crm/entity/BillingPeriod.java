@@ -79,6 +79,11 @@ public class BillingPeriod {
     @Column(name = "lesson_price", precision = 12, scale = 2)
     private BigDecimal lessonPrice;
 
+    /** Summa qo'lda belgilangan oxirgi davr (o'qishni tugatish, V97). */
+    @Column(name = "manual_amount")
+    @Builder.Default
+    private Boolean manualAmount = Boolean.FALSE;
+
     /** Dars turi — accrual paytidagi guruhniki (V82, payroll v3); null (eski davr) — guruhning joriy turi. */
     @Enumerated(EnumType.STRING)
     @Column(name = "lesson_type", length = 20)
@@ -126,6 +131,9 @@ public class BillingPeriod {
         }
         if (refundedAmount == null) {
             refundedAmount = BigDecimal.ZERO;
+        }
+        if (manualAmount == null) {
+            manualAmount = Boolean.FALSE;
         }
     }
 }

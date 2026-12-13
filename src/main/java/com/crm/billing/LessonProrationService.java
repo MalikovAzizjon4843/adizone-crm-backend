@@ -94,6 +94,12 @@ public class LessonProrationService {
 
         @Override
         public Integer lessons(LocalDate from, LocalDate to) {
+            List<LocalDate> days = lessonDays(from, to);
+            return days != null ? days.size() : null;
+        }
+
+        @Override
+        public List<LocalDate> lessonDays(LocalDate from, LocalDate to) {
             if (weekdays == null) {
                 weekdays = groupScheduleService.lessonWeekdays(groupId);
             }
@@ -104,21 +110,21 @@ public class LessonProrationService {
                 }
                 return null;
             }
+            List<LocalDate> days = new java.util.ArrayList<>();
             if (from == null || to == null || to.isBefore(from)) {
-                return 0;
+                return days;
             }
             if (exceptions == null) {
                 exceptions = lessonExceptionRepository.findByGroupIdOrderByLessonDateDesc(groupId);
             }
             Set<LocalDate> holidays = holidayRepository.findByHolidayDateBetweenOrderByHolidayDateAsc(from, to).stream()
                 .map(Holiday::getHolidayDate).collect(Collectors.toSet());
-            int count = 0;
             for (LocalDate d = from; !d.isAfter(to); d = d.plusDays(1)) {
                 if (GroupScheduleService.isLessonDay(d, weekdays, holidays.contains(d), exceptions)) {
-                    count++;
+                    days.add(d);
                 }
             }
-            return count;
+            return days;
         }
     }
 }

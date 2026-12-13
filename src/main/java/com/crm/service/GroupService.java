@@ -70,6 +70,7 @@ public class GroupService {
     private final GroupEndDateService groupEndDateService;
     private final com.crm.repository.StudyLevelRepository studyLevelRepository;
     private final com.crm.billing.TransferAdvisor transferAdvisor;
+    private final EnrollmentAudit enrollmentAudit;
 
     @Transactional(readOnly = true)
     public List<GroupResponse> getAllGroups(GroupStatus status) {
@@ -548,7 +549,7 @@ public class GroupService {
     @Transactional
     @Audited(action = AuditAction.CREATE, entity = "StudentGroup",
         summary = "'O''quvchi guruhga qo''shildi'",
-        entityId = "#request.groupId")
+        entityId = "#request.studentId")
     public List<com.crm.dto.response.ManualTransferDtos.Warning> addStudentToGroup(StudentGroupRequest request) {
         Student student = studentRepository.findById(request.getStudentId())
             .orElseThrow(() -> new ResourceNotFoundException("Student", request.getStudentId()));
@@ -624,6 +625,7 @@ public class GroupService {
         LocalDate studentNext = paymentScheduleService.recalculateForStudent(student);
         studentStatusService.recordIfChanged(student, statusBefore, "ENROLLED",
             "Guruhga qo'shildi: " + group.getGroupName());
+        enrollmentAudit.enroll(student, statusBefore, sg);
         log.info("addStudentToGroup student={} sg={} paymentType={} paymentStart={} → student.nextPaymentDate={}",
             student.getId(), sg.getId(), paymentType, paymentStart, studentNext);
         return warnings;
@@ -632,7 +634,7 @@ public class GroupService {
     @Transactional
     @Audited(action = AuditAction.DELETE, entity = "StudentGroup",
         summary = "'O''quvchi guruhdan chiqarildi'",
-        entityId = "#groupId")
+        entityId = "#studentId")
     public void removeStudentFromGroup(Long studentId, Long groupId) {
         // DELETE /groups/{g}/students/{s}: sababsiz chiqarish — remove-student bilan bitta yo'l
         removeStudentFromGroup(groupId, studentId, null, null, null);
@@ -641,7 +643,7 @@ public class GroupService {
     @Transactional
     @Audited(action = AuditAction.DELETE, entity = "StudentGroup",
         summary = "'O''quvchi guruhdan chiqarildi: ' + #reason",
-        entityId = "#groupId")
+        entityId = "#studentId")
     public void removeStudentFromGroup(Long groupId, Long studentId,
             String reason, String notes) {
         removeStudentFromGroup(groupId, studentId, reason, notes, null);
@@ -650,11 +652,12 @@ public class GroupService {
     @Transactional
     @Audited(action = AuditAction.DELETE, entity = "StudentGroup",
         summary = "'O''quvchi guruhdan chiqarildi: ' + #reason",
-        entityId = "#groupId")
+        entityId = "#studentId")
     public List<com.crm.dto.response.ManualTransferDtos.TransferWarning> removeStudentFromGroup(Long groupId,
             Long studentId, String reason, String notes, com.crm.entity.enums.ExitReasonCode reasonCode) {
         Student student = studentRepository.findById(studentId)
             .orElseThrow(() -> new ResourceNotFoundException("Student", studentId));
+        com.crm.entity.enums.StudentStatus statusBefore = student.getStatus();
         String previousStatus = student.getStatus() != null ? student.getStatus().name() : "ACTIVE";
         // Billing v2 (§6.10): yopish ledger/accrual bilan — balans SG da qoladi. O'quvchi holati
         // (boshqa faol yozilma qolmasa LEFT / GRADUATED / SUSPENDED) — StudentStatusService, refresh ichida
@@ -669,6 +672,7 @@ public class GroupService {
         history.setNotes(notes);
         history.setChangedAt(LocalDateTime.now());
         studentStatusHistoryRepository.save(history);
+        enrollmentAudit.leave(student, statusBefore, closed, reason, notes);
         // TRANSFERRED + boshqa faol yozilma — "Guruhga ko'chirish" ishlatilmagan (bloklamaydi)
         return transferAdvisor.exitWarnings(closed, reason, reasonCode);
     }

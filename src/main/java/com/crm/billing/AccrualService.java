@@ -90,6 +90,7 @@ public class AccrualService {
                 .amount(charge.amount())
                 .proratedLessons(charge.proratedLessons())
                 .lessonPrice(charge.lessonPrice())
+                .manualAmount(charge.manual())
                 // Payroll v3: o'qituvchi ulushi dars turiga qarab — davr yozilgan paytdagisi
                 .lessonType(sg.getGroup() != null ? sg.getGroup().getLessonType() : null)
                 .status(BillingPeriodStatus.CHARGED)
@@ -140,7 +141,8 @@ public class AccrualService {
         return plan(sg, asOf, AccrualCalculator.State.of(sg).withGroupEndDate(groupEnd));
     }
 
-    private AccrualCalculator.Result plan(StudentGroup sg, LocalDate asOf, AccrualCalculator.State state) {
+    /** {@link #plan(StudentGroup, LocalDate)} — berilgan holat bilan (o'qishni tugatish preview'i). */
+    public AccrualCalculator.Result plan(StudentGroup sg, LocalDate asOf, AccrualCalculator.State state) {
         if (Boolean.TRUE.equals(sg.getBillingHold())) {
             // §9.7 MIGRATION_PENDING: migratsiya qo'lda qayta qo'llanguncha davr yozilmaydi
             return AccrualCalculator.Result.empty();
@@ -176,6 +178,9 @@ public class AccrualService {
 
     static String periodNote(AccrualCalculator.DueCharge charge) {
         String note = charge.periodStart().format(NOTE_FMT) + "–" + charge.periodEnd().format(NOTE_FMT);
+        if (charge.manual()) {
+            return note + " (oxirgi davr, summa qo'lda)";
+        }
         return charge.prorated()
             ? note + " (" + charge.proratedLessons() + " dars × " + groupedSum(charge.lessonPrice()) + ")"
             : note;

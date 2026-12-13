@@ -33,6 +33,7 @@ public class BillingJobService {
     public static final String JOB_ACCRUAL = "ACCRUAL";
 
     private final AccrualService accrualService;
+    private final PlannedEndService plannedEndService;
     private final BillingSnapshotService snapshotService;
     private final StudentGroupRepository studentGroupRepository;
     private final BillingJobRunRepository jobRunRepository;
@@ -90,6 +91,22 @@ public class BillingJobService {
                 log.error("Accrual yiqildi sg={}: {}", sgId, e.getMessage(), e);
                 errors.add(sgId + ": " + e.getClass().getSimpleName() + " — " + e.getMessage());
             }
+        }
+
+        // O'qishni tugatish sanasi kelgan yozilmalar yopiladi (V97) — accrual'dan keyin, har biri o'z tranzaksiyasida
+        int closedPlanned = 0;
+        for (Long sgId : studentGroupRepository.findPlannedEndDueIds(date)) {
+            try {
+                if (plannedEndService.closeDueInNewTransaction(sgId, date)) {
+                    closedPlanned++;
+                }
+            } catch (RuntimeException e) {
+                log.error("Tugatish sanasi bo'yicha yopish yiqildi sg={}: {}", sgId, e.getMessage(), e);
+                errors.add(sgId + ": tugatish sanasi — " + e.getClass().getSimpleName() + " — " + e.getMessage());
+            }
+        }
+        if (closedPlanned > 0) {
+            log.info("Billing {}: o'qishni tugatish sanasi bo'yicha {} yozilma yopildi", date, closedPlanned);
         }
 
         // PENDING → OVERDUE vaqt o'tishi bilan (davr yozilmagan SG larda ham)

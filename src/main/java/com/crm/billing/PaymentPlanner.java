@@ -302,6 +302,8 @@ public class PaymentPlanner {
             .monthlyPriceOverride(sg.getMonthlyPriceOverride())
             .paymentType(sg.getPaymentType())
             .lessonPrice(sg.getLessonPrice())
+            .plannedEndDate(sg.getPlannedEndDate())
+            .plannedEndAmount(sg.getPlannedEndAmount())
             .balance(sg.getBalance())
             .build();
     }

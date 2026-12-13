@@ -130,7 +130,8 @@ public class GroupEndDateService {
                 Money.normalize(before.balance()), Money.normalize(after.balance()), Money.normalize(after.debt()),
                 after.debtSince(), before.status().name(), after.status().name(), wasDebtor, isDebtor,
                 before.nextPaymentDate(), after.nextPaymentDate(),
-                after.nextPaymentAmount() != null ? Money.normalize(after.nextPaymentAmount()) : null));
+                after.nextPaymentAmount() != null ? Money.normalize(after.nextPaymentAmount()) : null,
+                sg.getPlannedEndDate(), AccrualCalculator.effectiveEnd(newEndDate, sg.getPlannedEndDate())));
             if (!planned.isEmpty() || !recalcs.isEmpty()) {
                 affected++;
             }

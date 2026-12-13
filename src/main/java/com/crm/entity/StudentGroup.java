@@ -152,6 +152,22 @@ public class StudentGroup {
     @Column(name = "billing_hold")
     private Boolean billingHold;
 
+    // ── O'qishni tugatish sanasi (V97): oxirgi davr darslar bo'yicha, shu kuni yozilma yopiladi ──
+    /**
+     * O'quvchi guruh tugashidan oldin o'qishni tugatadigan kun (oxirgi o'qish kuni). Null emas bo'lsa — shu kuni yoki
+     * keyin boshlanadigan davr ochilmaydi, shu kun tushgan davr darslar bo'yicha hisoblanadi ({@code PlannedEndService}).
+     */
+    @Column(name = "planned_end_date")
+    private LocalDate plannedEndDate;
+
+    /** Oxirgi davr summasi qo'lda (SA/ADMIN, izoh bilan); null — darslar bo'yicha. */
+    @Column(name = "planned_end_amount", precision = 12, scale = 2)
+    private BigDecimal plannedEndAmount;
+
+    /** Tugatish sanasi / qo'lda summa izohi. */
+    @Column(name = "planned_end_comment", length = 500)
+    private String plannedEndComment;
+
     // ── Direktor dashboardi (director-dashboard §1.5, §3.3, §3.4) ──
     /** Sinovda birinchi PRESENT/LATE davomat sanasi. */
     @Column(name = "trial_started_at")

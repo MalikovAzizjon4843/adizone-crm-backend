@@ -78,6 +78,7 @@ spring:
         - classpath:db/migration/V94__call_app_releases.sql
         - classpath:db/migration/V95__lead_stage_category_reject_reasons.sql
         - classpath:db/migration/V96__payment_cash_terminal_split.sql
+        - classpath:db/migration/V97__student_group_planned_end.sql
         - classpath:pgtest-schema.sql
 
 app:

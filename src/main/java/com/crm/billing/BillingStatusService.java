@@ -239,8 +239,9 @@ public class BillingStatusService {
         AccrualCalculator.Proration proration = prorationService.forEnrollment(sg);
         BigDecimal remaining = balance;
         LocalDate start = BillingCalendar.firstUnbilledStart(anchor, billed);
+        LocalDate end = state.endDate();
         for (int i = 0; i <= 10_000; i++) {
-            if (groupEnd != null && !start.isBefore(groupEnd)) {
+            if (end != null && !start.isBefore(end)) {
                 return NextPayment.NONE;
             }
             AccrualCalculator.DueCharge charge = AccrualCalculator.charge(state, start,
@@ -263,7 +264,9 @@ public class BillingStatusService {
         return capByGroupEnd(np, sg, groupEnd(sg));
     }
 
-    private static NextPayment capByGroupEnd(NextPayment np, StudentGroup sg, LocalDate end) {
+    private static NextPayment capByGroupEnd(NextPayment np, StudentGroup sg, LocalDate groupEnd) {
+        // V97: o'quvchining tugatish sanasi ham (ikkalasidan kichigi)
+        LocalDate end = AccrualCalculator.effectiveEnd(groupEnd, sg.getPlannedEndDate());
         if (end == null || np.date() == null) {
             return np;
         }
@@ -316,7 +319,7 @@ public class BillingStatusService {
             for (int i = 0; i < 10_000 && !start.isAfter(today); i++) {
                 start = BillingCalendar.following(anchor, start);
             }
-            LocalDate end = groupEnd(sg);
+            LocalDate end = AccrualCalculator.effectiveEnd(sg);
             if (end != null && !start.isBefore(end)) {
                 np = NextPayment.NONE;
             } else {

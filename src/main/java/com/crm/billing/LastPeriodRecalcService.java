@@ -50,34 +50,48 @@ public class LastPeriodRecalcService {
         return plan(sg, sg.getGroup() != null ? sg.getGroup().getEndDate() : null);
     }
 
-    /** Yozmasdan — {@code groupEnd} bilan (end-date-impact preview'i). */
+    /**
+     * Yozmasdan — {@code groupEnd} bilan (end-date-impact preview'i). Samarali tugash —
+     * {@code min(groupEnd, planned_end_date)}, oxirgi davr shartlari (individual dars narxi, qo'lda summa) yozilmaning
+     * joriy qiymatlari ({@link AccrualCalculator.LastTerms#of}).
+     */
     public List<GroupEndDateDtos.Recalc> plan(StudentGroup sg, LocalDate groupEnd) {
+        return plan(sg, groupEnd, sg.getPlannedEndDate(), AccrualCalculator.LastTerms.of(sg));
+    }
+
+    /** Yozmasdan — aniq tugatish sanasi va shartlar bilan (o'qishni tugatish preview'i). */
+    public List<GroupEndDateDtos.Recalc> plan(StudentGroup sg, LocalDate groupEnd, LocalDate plannedEnd,
+                                              AccrualCalculator.LastTerms terms) {
         List<GroupEndDateDtos.Recalc> out = new ArrayList<>();
         if (sg.getId() == null || sg.getPaymentType() == PaymentType.PER_LESSON) {
             return out;
         }
+        LocalDate endDate = AccrualCalculator.effectiveEnd(groupEnd, plannedEnd);
         AccrualCalculator.Proration proration = prorationService.forEnrollment(sg);
         for (BillingPeriod p : periodRepository.findByStudentGroupIdOrderByPeriodStartAsc(sg.getId())) {
             if (p.getStatus() != BillingPeriodStatus.CHARGED || p.getMigrationRunId() != null || p.getFee() == null) {
                 continue;
             }
-            if (groupEnd != null && p.getPeriodStart().isAfter(groupEnd)) {
+            if (endDate != null && p.getPeriodStart().isAfter(endDate)) {
                 continue;
             }
-            boolean last = AccrualCalculator.isLastPeriod(groupEnd, p.getPeriodStart(), p.getPeriodEnd());
-            if (!last && p.getProratedLessons() == null) {
+            boolean wasManual = Boolean.TRUE.equals(p.getManualAmount());
+            boolean last = AccrualCalculator.isLastPeriod(endDate, p.getPeriodStart(), p.getPeriodEnd());
+            if (!last && p.getProratedLessons() == null && !wasManual) {
                 continue;
             }
             AccrualCalculator.DueCharge expected = AccrualCalculator.periodCharge(p.getPeriodStart(), p.getPeriodEnd(),
-                p.getFee(), p.getDiscountPercentage(), groupEnd, proration);
+                p.getFee(), p.getDiscountPercentage(), endDate, proration, terms);
             BigDecimal old = Money.nz(p.getAmount());
-            if (Money.eq(old, expected.amount()) && Objects.equals(p.getProratedLessons(), expected.proratedLessons())) {
+            if (Money.eq(old, expected.amount()) && Objects.equals(p.getProratedLessons(), expected.proratedLessons())
+                    && wasManual == expected.manual()) {
                 continue;
             }
             out.add(new GroupEndDateDtos.Recalc(p.getId(), sg.getId(), p.getPeriodStart(), p.getPeriodEnd(),
                 Money.normalize(old), Money.normalize(expected.amount()),
                 Money.normalize(expected.amount().subtract(old)), p.getProratedLessons(), expected.proratedLessons(),
-                expected.lessonPrice() != null ? Money.normalize(expected.lessonPrice()) : null, p.getChargeTxId()));
+                expected.lessonPrice() != null ? Money.normalize(expected.lessonPrice()) : null, p.getChargeTxId(),
+                expected.manual(), endDate));
         }
         return out;
     }
@@ -100,7 +114,7 @@ public class LastPeriodRecalcService {
                     .effectiveDate(p.getPeriodStart())
                     .billingPeriodId(p.getId())
                     .relatedTxId(p.getChargeTxId())
-                    .note(note(r, groupEnd))
+                    .note(note(r))
                     .build());
                 if (p.getChargeTxId() == null) {
                     p.setChargeTxId(tx.getId());
@@ -109,6 +123,7 @@ public class LastPeriodRecalcService {
             p.setAmount(r.newAmount());
             p.setProratedLessons(r.newLessons());
             p.setLessonPrice(r.lessonPrice());
+            p.setManualAmount(r.manual());
             periodRepository.save(p);
             log.info("Oxirgi davr qayta hisoblandi sg={} davr={} {} → {} (darslar {})", sg.getId(), p.getId(),
                 r.oldAmount().toPlainString(), r.newAmount().toPlainString(), r.newLessons());
@@ -116,10 +131,13 @@ public class LastPeriodRecalcService {
         return plan;
     }
 
-    private static String note(GroupEndDateDtos.Recalc r, LocalDate groupEnd) {
-        String text = "Oxirgi davr qayta hisoblandi (guruh tugashi "
-            + (groupEnd != null ? groupEnd.format(FMT) : "—") + "): " + r.start().format(FMT) + "–" + r.end().format(FMT)
+    private static String note(GroupEndDateDtos.Recalc r) {
+        String text = "Oxirgi davr qayta hisoblandi (tugash "
+            + (r.endDate() != null ? r.endDate().format(FMT) : "—") + "): " + r.start().format(FMT) + "–" + r.end().format(FMT)
             + ", " + AccrualService.groupedSum(r.oldAmount()) + " → " + AccrualService.groupedSum(r.newAmount());
+        if (r.manual()) {
+            return text + " (summa qo'lda)";
+        }
         return r.newLessons() != null
             ? text + " (" + r.newLessons() + " dars × " + AccrualService.groupedSum(r.lessonPrice()) + ")"
             : text;

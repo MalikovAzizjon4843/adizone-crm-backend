@@ -54,7 +54,7 @@ public class EnrollmentLifecycleService {
 
     static final List<AttendanceStatus> BILLABLE =
         List.of(AttendanceStatus.PRESENT, AttendanceStatus.ABSENT, AttendanceStatus.LATE);
-    static final String EXIT_FROZEN = "FROZEN";
+    public static final String EXIT_FROZEN = "FROZEN";
     static final String EXIT_TRANSFERRED = "TRANSFERRED";
     static final int FREEZE_MAX_BACK_DAYS = 30;
 
@@ -921,7 +921,11 @@ public class EnrollmentLifecycleService {
             .count();
     }
 
-    static boolean isFrozen(StudentGroup sg) {
+    /**
+     * Yozilma muzlatilganmi — YAGONA ta'rif. SQL ko'rinishi ({@code StudentExitDates.frozen},
+     * {@code StudentGroupRepository.findFrozenWithStudentAndGroup}) shu bilan bir xil bo'lishi shart.
+     */
+    public static boolean isFrozen(StudentGroup sg) {
         return sg.getFrozenFrom() != null
             || (!Boolean.TRUE.equals(sg.getIsActive()) && EXIT_FROZEN.equals(sg.getExitReason()));
     }

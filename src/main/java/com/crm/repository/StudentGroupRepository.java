@@ -338,4 +338,15 @@ public interface StudentGroupRepository extends JpaRepository<StudentGroup, Long
         ORDER BY sg.id
         """)
     List<Long> findAccrualCandidateIds(@Param("date") LocalDate date, @Param("monthly") PaymentType monthly);
+
+    /** O'qishni tugatish sanasi kelgan (≤ {@code date}) faol yozilmalar — kunlik job yopadi (V97). */
+    @Query(value = """
+        SELECT sg.id FROM StudentGroup sg
+        WHERE sg.plannedEndDate IS NOT NULL
+          AND sg.plannedEndDate <= :date
+          AND sg.isActive = true
+          AND sg.frozenFrom IS NULL
+        ORDER BY sg.id
+        """)
+    List<Long> findPlannedEndDueIds(@Param(value = "date") LocalDate date);
 }

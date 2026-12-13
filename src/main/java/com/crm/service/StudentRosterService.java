@@ -54,14 +54,30 @@ public class StudentRosterService {
     /** {@code lastTeacherId} — oxirgi guruhning o'qituvchisi bo'yicha filtr (null — hammasi). */
     @Transactional(readOnly = true)
     public List<LeftStudentResponse> getLeftStudents(Long lastTeacherId) {
+        return getLeftStudents(lastTeacherId, null, null);
+    }
+
+    /**
+     * {@code leftFrom}/{@code leftTo} — {@code leaveDate} oralig'i (ikkala chegara kiradi, teskari — 400).
+     * Qator yozilmasi — {@link StudentExitDates#lastLeft} (ro'yxatdagi {@code leftAt} bilan bir xil qoida); u
+     * yo'q bo'lsa (eski / nomuvofiq ma'lumot) — avvalgidek {@link #lastEnrollment}.
+     */
+    @Transactional(readOnly = true)
+    public List<LeftStudentResponse> getLeftStudents(Long lastTeacherId, LocalDate leftFrom, LocalDate leftTo) {
+        StudentExitDates.validateRange(leftFrom, leftTo, "leftFrom", "leftTo");
         List<Student> students = studentRepository.findByStatusIn(LEFT_STATUSES);
         Map<Long, List<StudentGroup>> byStudent = enrollmentsWithTeacher(
             students.stream().map(Student::getId).toList());
 
         List<LeftStudentResponse> rows = new ArrayList<>();
         for (Student s : students) {
-            StudentGroup last = lastEnrollment(byStudent.getOrDefault(s.getId(), List.of()));
+            List<StudentGroup> all = byStudent.getOrDefault(s.getId(), List.of());
+            StudentGroup left = StudentExitDates.lastLeft(all);
+            StudentGroup last = left != null ? left : lastEnrollment(all);
             boolean closed = last != null && !Boolean.TRUE.equals(last.getIsActive());
+            if (!StudentExitDates.within(closed ? closedOn(last) : null, leftFrom, leftTo)) {
+                continue;
+            }
             Teacher teacher = last != null && last.getGroup() != null ? last.getGroup().getTeacher() : null;
             if (lastTeacherId != null && (teacher == null || !lastTeacherId.equals(teacher.getId()))) {
                 continue;
@@ -105,6 +121,17 @@ public class StudentRosterService {
      */
     @Transactional(readOnly = true)
     public List<FrozenStudentResponse> getFrozenStudents() {
+        return getFrozenStudents(null, null);
+    }
+
+    /**
+     * {@code frozenFrom}/{@code frozenTo} — o'quvchi qatoridagi {@code frozenDate} oralig'i (ikkala chegara kiradi,
+     * teskari — 400). {@code frozenDate} — {@link StudentExitDates#frozenOn} ning eng kechgisi (ro'yxatdagi
+     * {@code frozenAt}); muzlatilgan yozilmasiz eski qatorda — avvalgi zaxira sana.
+     */
+    @Transactional(readOnly = true)
+    public List<FrozenStudentResponse> getFrozenStudents(LocalDate frozenFrom, LocalDate frozenTo) {
+        StudentExitDates.validateRange(frozenFrom, frozenTo, "frozenFrom", "frozenTo");
         Map<Long, List<StudentGroup>> frozenByStudent = new LinkedHashMap<>();
         Map<Long, Student> students = new LinkedHashMap<>();
         for (StudentGroup sg : studentGroupRepository.findFrozenWithStudentAndGroup()) {
@@ -146,7 +173,7 @@ public class StudentRosterService {
                     .studentGroupId(sg.getId())
                     .groupId(sg.getGroup() != null ? sg.getGroup().getId() : null)
                     .groupName(sg.getGroup() != null ? sg.getGroup().getGroupName() : null)
-                    .frozenFrom(frozenFrom(sg))
+                    .frozenFrom(StudentExitDates.frozenOn(sg))
                     .balance(Money.normalize(b))
                     .remainingAmount(Money.normalize(rem))
                     .debt(Money.normalize(owed))
@@ -173,6 +200,9 @@ public class StudentRosterService {
                     : (s.getUpdatedAt() != null ? s.getUpdatedAt().toLocalDate() : null);
             }
 
+            if (!StudentExitDates.within(frozenDate, frozenFrom, frozenTo)) {
+                continue;
+            }
             rows.add(FrozenStudentResponse.builder()
                 .studentId(s.getId())
                 .fullName(fullName(s))
@@ -287,10 +317,6 @@ public class StudentRosterService {
 
     public static LocalDate closedOn(StudentGroup sg) {
         return sg.getLeaveDate() != null ? sg.getLeaveDate() : sg.getExitDate();
-    }
-
-    private static LocalDate frozenFrom(StudentGroup sg) {
-        return sg.getFrozenFrom() != null ? sg.getFrozenFrom() : closedOn(sg);
     }
 
     private static String exitReason(StudentGroup sg) {

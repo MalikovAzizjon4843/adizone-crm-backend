@@ -34,7 +34,21 @@ public final class AccrualCalculator {
         BigDecimal fee,
         BigDecimal discountPercentage,
         /** Guruh tugash sanasi — shu kuni yoki keyin boshlanadigan davr ochilmaydi (R3, §14.3). null — cheklovsiz. */
-        LocalDate groupEndDate) {
+        LocalDate groupEndDate,
+        /** O'quvchining o'qishni tugatish sanasi (V97) — guruh tugash sanasi bilan bir xil qoida; null — yo'q. */
+        LocalDate plannedEndDate,
+        /** Yozilmaning individual dars narxi ({@code student_groups.lesson_price}, chegirmasiz); null — oylik / darslar. */
+        BigDecimal lessonPriceBase,
+        /** Oxirgi davr summasi qo'lda ({@code student_groups.planned_end_amount}); null — darslar bo'yicha. */
+        BigDecimal manualLastAmount) {
+
+        /** Tugatish sanasi va oxirgi davr shartlarisiz. */
+        public State(PaymentType paymentType, boolean trial, boolean active, LocalDate anchor, LocalDate frozenFrom,
+                     LocalDate leaveDate, GroupStatus groupStatus, BigDecimal fee, BigDecimal discountPercentage,
+                     LocalDate groupEndDate) {
+            this(paymentType, trial, active, anchor, frozenFrom, leaveDate, groupStatus, fee, discountPercentage,
+                groupEndDate, null, null, null);
+        }
 
         /** Guruh tugash sanasisiz (eski chaqiruvlar, testlar). */
         public State(PaymentType paymentType, boolean trial, boolean active, LocalDate anchor, LocalDate frozenFrom,
@@ -53,13 +67,59 @@ public final class AccrualCalculator {
                 sg.getGroup() != null ? sg.getGroup().getStatus() : null,
                 EnrollmentPricing.monthlyFee(sg),
                 EnrollmentPricing.discount(sg),
-                sg.getGroup() != null ? sg.getGroup().getEndDate() : null);
+                sg.getGroup() != null ? sg.getGroup().getEndDate() : null,
+                sg.getPlannedEndDate(),
+                sg.getLessonPrice(),
+                sg.getPlannedEndAmount());
         }
 
         /** Xuddi shu holat, boshqa guruh tugash sanasi bilan (null — cheklovsiz). */
         public State withGroupEndDate(LocalDate end) {
             return new State(paymentType, trial, active, anchor, frozenFrom, leaveDate, groupStatus, fee,
-                discountPercentage, end);
+                discountPercentage, end, plannedEndDate, lessonPriceBase, manualLastAmount);
+        }
+
+        /** Xuddi shu holat, boshqa tugatish sanasi va qo'lda summa bilan (o'qishni tugatish preview'i). */
+        public State withPlannedEnd(LocalDate plannedEnd, BigDecimal manualAmount) {
+            return new State(paymentType, trial, active, anchor, frozenFrom, leaveDate, groupStatus, fee,
+                discountPercentage, groupEndDate, plannedEnd, lessonPriceBase, manualAmount);
+        }
+
+        /** Samarali tugash: guruh tugash sanasi va o'quvchining tugatish sanasidan kichigi ({@link #effectiveEnd}). */
+        public LocalDate endDate() {
+            return effectiveEnd(groupEndDate, plannedEndDate);
+        }
+
+        public LastTerms lastTerms() {
+            return new LastTerms(lessonPriceBase, manualLastAmount);
+        }
+    }
+
+    /** Ikki tugash sanasidan kichigi (null — cheklovsiz). */
+    public static LocalDate effectiveEnd(LocalDate groupEnd, LocalDate plannedEnd) {
+        if (groupEnd == null) {
+            return plannedEnd;
+        }
+        if (plannedEnd == null) {
+            return groupEnd;
+        }
+        return plannedEnd.isBefore(groupEnd) ? plannedEnd : groupEnd;
+    }
+
+    /** Yozilmaning samarali tugash sanasi: guruh {@code end_date} va {@code planned_end_date} dan kichigi. */
+    public static LocalDate effectiveEnd(StudentGroup sg) {
+        return effectiveEnd(sg.getGroup() != null ? sg.getGroup().getEndDate() : null, sg.getPlannedEndDate());
+    }
+
+    /**
+     * Oxirgi davr shartlari (V97): {@code lessonPriceBase} — yozilmaning individual dars narxi (chegirmasiz, > 0 bo'lsa
+     * u olinadi), {@code manualAmount} — qo'lda belgilangan summa (darslar hisobining o'rniga).
+     */
+    public record LastTerms(BigDecimal lessonPriceBase, BigDecimal manualAmount) {
+        public static final LastTerms NONE = new LastTerms(null, null);
+
+        public static LastTerms of(StudentGroup sg) {
+            return new LastTerms(sg.getLessonPrice(), sg.getPlannedEndAmount());
         }
     }
 
@@ -75,12 +135,20 @@ public final class AccrualCalculator {
         BigDecimal discountPercentage,
         BigDecimal amount,
         Integer proratedLessons,
-        BigDecimal lessonPrice) {
+        BigDecimal lessonPrice,
+        /** Summa qo'lda belgilangan (V97). */
+        boolean manual) {
 
         /** To'liq davr. */
         public DueCharge(LocalDate periodStart, LocalDate periodEnd, BigDecimal fee, BigDecimal discountPercentage,
                          BigDecimal amount) {
-            this(periodStart, periodEnd, fee, discountPercentage, amount, null, null);
+            this(periodStart, periodEnd, fee, discountPercentage, amount, null, null, false);
+        }
+
+        /** Darslar bo'yicha davr. */
+        public DueCharge(LocalDate periodStart, LocalDate periodEnd, BigDecimal fee, BigDecimal discountPercentage,
+                         BigDecimal amount, Integer proratedLessons, BigDecimal lessonPrice) {
+            this(periodStart, periodEnd, fee, discountPercentage, amount, proratedLessons, lessonPrice, false);
         }
 
         public boolean prorated() {
@@ -98,6 +166,11 @@ public final class AccrualCalculator {
 
         /** {@code [from, to]} (ikkala chet kiradi) dagi darslar; guruh jadvalsiz — null (oxirgi davr ham to'liq c). */
         Integer lessons(LocalDate from, LocalDate to);
+
+        /** {@code [from, to]} dagi dars kunlari (preview uchun); jadvalsiz — null. */
+        default java.util.List<LocalDate> lessonDays(LocalDate from, LocalDate to) {
+            return null;
+        }
 
         /** Jadval ma'lumotisiz (sof hisob testlari): oxirgi davr ham to'liq {@code c}. */
         Proration NONE = new Proration() {
@@ -128,12 +201,30 @@ public final class AccrualCalculator {
      */
     public static DueCharge periodCharge(LocalDate start, LocalDate end, BigDecimal fee, BigDecimal discount,
                                          LocalDate groupEnd, Proration proration) {
+        return periodCharge(start, end, fee, discount, groupEnd, proration, LastTerms.NONE);
+    }
+
+    /**
+     * {@link #periodCharge(LocalDate, LocalDate, BigDecimal, BigDecimal, LocalDate, Proration)} — oxirgi davr shartlari
+     * bilan (V97). {@code endDate} — samarali tugash ({@link #effectiveEnd}). Oxirgi davrda:
+     * <ul>
+     *   <li>qo'lda summa bo'lsa — aynan u (darslar soni va dars narxi ma'lumot uchun yoziladi);</li>
+     *   <li>aks holda {@code min(c, darsNarxi × darslar[period_start, endDate])}, dars narxi —
+     *       {@link #lastLessonPrice}.</li>
+     * </ul>
+     */
+    public static DueCharge periodCharge(LocalDate start, LocalDate end, BigDecimal fee, BigDecimal discount,
+                                         LocalDate endDate, Proration proration, LastTerms terms) {
         BigDecimal d = EnrollmentPricing.validDiscount(discount);
         BigDecimal c = Money.discounted(fee, d);
-        if (isLastPeriod(groupEnd, start, end)) {
-            Integer lessons = proration.lessons(start, groupEnd);
+        LastTerms t = terms != null ? terms : LastTerms.NONE;
+        if (isLastPeriod(endDate, start, end)) {
+            Integer lessons = proration.lessons(start, endDate);
+            BigDecimal lessonPrice = lastLessonPrice(c, d, t.lessonPriceBase(), proration.lessonsPerMonth());
+            if (t.manualAmount() != null) {
+                return new DueCharge(start, end, fee, d, Money.uzs(t.manualAmount()), lessons, lessonPrice, true);
+            }
             if (lessons != null) {
-                BigDecimal lessonPrice = EnrollmentPricing.monthlyLessonPrice(c, proration.lessonsPerMonth());
                 BigDecimal amount = EnrollmentPricing.lastPeriodAmount(c, lessonPrice, lessons);
                 if (amount.compareTo(c) < 0) {
                     return new DueCharge(start, end, fee, d, amount, lessons, lessonPrice);
@@ -143,9 +234,22 @@ public final class AccrualCalculator {
         return new DueCharge(start, end, fee, d, c);
     }
 
-    /** {@link #periodCharge} — yozilmaning joriy narxi va guruh tugash sanasi bilan. */
+    /**
+     * Oxirgi davr dars narxi: yozilmaning individual dars narxi ({@code lesson_price > 0}) chegirma bilan —
+     * {@code uzs(lesson_price × (100 − d) / 100)}; aks holda {@code uzs(c / lessonsPerMonth)} ({@code c} — chegirmali
+     * oylik). Ikkalasida ham butun so'mga HALF_UP.
+     */
+    public static BigDecimal lastLessonPrice(BigDecimal c, BigDecimal discount, BigDecimal lessonPriceBase,
+                                             int lessonsPerMonth) {
+        if (lessonPriceBase != null && lessonPriceBase.signum() > 0) {
+            return Money.discounted(lessonPriceBase, discount);
+        }
+        return EnrollmentPricing.monthlyLessonPrice(c, lessonsPerMonth);
+    }
+
+    /** {@link #periodCharge} — yozilmaning joriy narxi, samarali tugash sanasi va oxirgi davr shartlari bilan. */
     public static DueCharge charge(State s, LocalDate start, LocalDate end, Proration proration) {
-        return periodCharge(start, end, s.fee(), s.discountPercentage(), s.groupEndDate(), proration);
+        return periodCharge(start, end, s.fee(), s.discountPercentage(), s.endDate(), proration, s.lastTerms());
     }
 
     public record Result(List<DueCharge> charges, boolean catchUpLimitReached) {
@@ -162,7 +266,8 @@ public final class AccrualCalculator {
      *   && frozenFrom == null
      *   && (leaveDate == null || date ≤ leaveDate)
      *   && group.status ∈ {ACTIVE, FORMING}                (§13 #14)
-     *   && (group.endDate == null || date < group.endDate)  (R3, §14.3; oxirgi davr summasi — darslar bo'yicha, {@link #periodCharge})
+     *   && (end == null || date < end)   end = min(group.endDate, plannedEndDate)  (R3, §14.3, V97;
+     *                                    oxirgi davr summasi — darslar bo'yicha, {@link #periodCharge})
      *   && fee > 0
      * </pre>
      * Qo'shimcha: nofaol, lekin {@code leaveDate} siz eski yozilma (nomuvofiq qator)
@@ -188,7 +293,7 @@ public final class AccrualCalculator {
         if (s.groupStatus() != GroupStatus.ACTIVE && s.groupStatus() != GroupStatus.FORMING) {
             return false;
         }
-        if (s.groupEndDate() != null && !date.isBefore(s.groupEndDate())) {
+        if (s.endDate() != null && !date.isBefore(s.endDate())) {
             return false;
         }
         return s.fee() != null && s.fee().signum() > 0;
