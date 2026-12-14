@@ -34,6 +34,11 @@ public class TaskResponse {
     private String createdByName;
     private Long leadId;
     private String leadName;
+    /**
+     * V102: lid voronkasi kodi (masalan {@code SALES}, {@code HR}) — lid bosqichidan (noma'lum eski bosqich — default
+     * voronka); lidsiz vazifa — null.
+     */
+    private String leadPipelineCode;
     private Long studentId;
     private String studentName;
     private LocalDateTime completedAt;

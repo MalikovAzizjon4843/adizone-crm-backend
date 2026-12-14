@@ -6,6 +6,7 @@ import com.crm.audit.Audited;
 import com.crm.dto.request.LeadFilter;
 import com.crm.dto.response.UtmDtos;
 import com.crm.entity.Lead;
+import com.crm.entity.LeadPipeline;
 import com.crm.entity.User;
 import com.crm.entity.UtmLink;
 import com.crm.exception.CodedException;
@@ -37,8 +38,9 @@ import java.util.Objects;
  *
  * <p>Havola: {@code baseUrl} + {@code utm_source/medium/campaign} (majburiy) + {@code utm_content} (kreativ nomi) +
  * {@code utm_term}. Bitta UTM to'plami — bitta havola (registrsiz, 400 {@code utmLink.duplicate}): lidlar soni shu
- * kalit bo'yicha aniq bo'lsin. Lidlar soni — barcha voronkalardagi lidlar (sotuv hisobotlari esa
- * {@code /api/analytics/leads-by-utm} da faqat {@code counts_in_sales}).
+ * kalit bo'yicha aniq bo'lsin. Lidlar soni — barcha voronkalardagi lidlar, V102 dan beri {@code leadsSales} /
+ * {@code leadsHr} bilan ajratilgan (sotuv hisobotlari esa {@code /api/analytics/leads-by-utm} da faqat
+ * {@code counts_in_sales}).
  */
 @Service
 @RequiredArgsConstructor
@@ -47,6 +49,7 @@ public class UtmLinkService {
     private final UtmLinkRepository repository;
     private final LeadAccessService leadAccessService;
     private final LeadFilterSpecBuilder leadFilterSpecBuilder;
+    private final LeadStageService leadStageService;
 
     @PersistenceContext
     private EntityManager em;
@@ -57,14 +60,14 @@ public class UtmLinkService {
         List<UtmLink> links = archived == null
             ? repository.findAllByOrderByCreatedAtDescIdDesc()
             : repository.findByArchivedOrderByCreatedAtDescIdDesc(archived);
-        Map<String, Long> counts = leadCounts();
-        return links.stream().map(l -> toResponse(l, counts.getOrDefault(key(l), 0L))).toList();
+        Map<String, LeadCounts> counts = leadCounts();
+        return links.stream().map(l -> toResponse(l, counts.getOrDefault(key(l), LeadCounts.ZERO))).toList();
     }
 
     @Transactional(readOnly = true)
     public UtmDtos.UtmLinkResponse get(Long id) {
         UtmLink link = require(id);
-        return toResponse(link, leadCounts().getOrDefault(key(link), 0L));
+        return toResponse(link, leadCounts().getOrDefault(key(link), LeadCounts.ZERO));
     }
 
     @Transactional
@@ -91,7 +94,7 @@ public class UtmLinkService {
         requireUnique(link, null);
         UtmLink saved = repository.save(link);
         AuditContext.change("url", null, buildUrl(saved));
-        return toResponse(saved, leadCounts().getOrDefault(key(saved), 0L));
+        return toResponse(saved, leadCounts().getOrDefault(key(saved), LeadCounts.ZERO));
     }
 
     @Transactional
@@ -102,7 +105,7 @@ public class UtmLinkService {
     public UtmDtos.UtmLinkResponse update(Long id, UtmDtos.UtmLinkRequest request) {
         UtmLink link = require(id);
         if (request == null) {
-            return toResponse(link, leadCounts().getOrDefault(key(link), 0L));
+            return toResponse(link, leadCounts().getOrDefault(key(link), LeadCounts.ZERO));
         }
         String before = buildUrl(link);
         if (request.name() != null) {
@@ -138,7 +141,7 @@ public class UtmLinkService {
             AuditContext.change("url", before, after);
         }
         UtmLink saved = repository.save(link);
-        return toResponse(saved, leadCounts().getOrDefault(key(saved), 0L));
+        return toResponse(saved, leadCounts().getOrDefault(key(saved), LeadCounts.ZERO));
     }
 
     /**
@@ -201,16 +204,35 @@ public class UtmLinkService {
         return v == null ? "" : v.trim().toLowerCase(Locale.ROOT);
     }
 
-    /** UTM li lidlar soni kalit bo'yicha — bitta GROUP BY (havolalar va lidlar soni kichik). */
-    private Map<String, Long> leadCounts() {
-        Map<String, Long> out = new HashMap<>();
+    /**
+     * Havola lidlari: {@code total} — barcha voronkalar; {@code sales} / {@code hr} — lid bosqichi voronkasi
+     * {@code SALES} / {@code HR} (V102). Voronka bosqichdan aniqlanadi ({@link LeadStageService#pipelineIdOf}: noma'lum
+     * eski kod — default voronka). Boshqa (admin yaratgan) voronkalar lidlari faqat {@code total} da.
+     */
+    record LeadCounts(long total, long sales, long hr) {
+
+        static final LeadCounts ZERO = new LeadCounts(0, 0, 0);
+
+        LeadCounts plus(LeadCounts o) {
+            return new LeadCounts(total + o.total, sales + o.sales, hr + o.hr);
+        }
+    }
+
+    /** UTM li lidlar soni kalit bo'yicha — bitta GROUP BY (havolalar va lidlar soni kichik), bosqich bilan. */
+    private Map<String, LeadCounts> leadCounts() {
+        Map<String, LeadCounts> out = new HashMap<>();
         for (Object[] r : em.createQuery("""
-                SELECT l.utmSource, l.utmMedium, l.utmCampaign, l.utmContent, l.utmTerm, COUNT(l) FROM Lead l
+                SELECT l.utmSource, l.utmMedium, l.utmCampaign, l.utmContent, l.utmTerm, l.status, COUNT(l) FROM Lead l
                 WHERE l.utmSource IS NOT NULL
-                GROUP BY l.utmSource, l.utmMedium, l.utmCampaign, l.utmContent, l.utmTerm
+                GROUP BY l.utmSource, l.utmMedium, l.utmCampaign, l.utmContent, l.utmTerm, l.status
                 """, Object[].class).getResultList()) {
+            long n = ((Number) r[6]).longValue();
+            String pipeline = leadStageService.pipeline(leadStageService.pipelineIdOf((String) r[5]))
+                .map(LeadStageService.PipelineView::code).orElse(null);
+            LeadCounts c = new LeadCounts(n, LeadPipeline.SALES.equals(pipeline) ? n : 0,
+                LeadPipeline.HR.equals(pipeline) ? n : 0);
             out.merge(key((String) r[0], (String) r[1], (String) r[2], (String) r[3], (String) r[4]),
-                ((Number) r[5]).longValue(), Long::sum);
+                c, LeadCounts::plus);
         }
         return out;
     }
@@ -239,13 +261,14 @@ public class UtmLinkService {
         return UtmUrls.build(l.getBaseUrl(), utm);
     }
 
-    private static UtmDtos.UtmLinkResponse toResponse(UtmLink l, long leads) {
+    private static UtmDtos.UtmLinkResponse toResponse(UtmLink l, LeadCounts leads) {
         User by = l.getCreatedBy();
         String byName = by != null
             ? (Objects.toString(by.getFirstName(), "") + " " + Objects.toString(by.getLastName(), "")).trim()
             : null;
         return new UtmDtos.UtmLinkResponse(l.getId(), l.getName(), l.getBaseUrl(), l.getUtmSource(), l.getUtmMedium(),
-            l.getUtmCampaign(), l.getUtmContent(), l.getUtmTerm(), buildUrl(l), leads,
+            l.getUtmCampaign(), l.getUtmContent(), l.getUtmTerm(), buildUrl(l), leads.total(), leads.sales(),
+            leads.hr(),
             Boolean.TRUE.equals(l.getArchived()), by != null ? by.getId() : null, byName,
             l.getCreatedAt(), l.getUpdatedAt());
     }

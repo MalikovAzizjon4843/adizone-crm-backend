@@ -31,6 +31,16 @@ import com.crm.repository.LeadRepository;
 import com.crm.repository.StudentRepository;
 import com.crm.repository.TaskRepository;
 import com.crm.repository.UserRepository;
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.PersistenceContext;
+import jakarta.persistence.criteria.CriteriaBuilder;
+import jakarta.persistence.criteria.CriteriaQuery;
+import jakarta.persistence.criteria.Expression;
+import jakarta.persistence.criteria.Join;
+import jakarta.persistence.criteria.JoinType;
+import jakarta.persistence.criteria.Predicate;
+import jakarta.persistence.criteria.Root;
+import jakarta.persistence.criteria.Subquery;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Page;
@@ -47,7 +57,9 @@ import java.time.LocalTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -81,6 +93,9 @@ public class TaskService {
     private final LeadStageService leadStageService;
     private final Messages messages;
     private final com.crm.dashboard.LeadFunnelTracker leadFunnelTracker;
+
+    @PersistenceContext
+    private EntityManager em;
 
     // ── Yozish ───────────────────────────────────────────────────────────
 
@@ -543,18 +558,29 @@ public class TaskService {
     public PageResponse<TaskResponse> getAll(
             int page, int size, Long assignedTo, String status, String type,
             Long leadId, Long studentId, String fromDate, String toDate) {
+        return getAll(page, size, assignedTo, status, type, leadId, studentId, fromDate, toDate, null);
+    }
+
+    /** {@code pipeline} — {@link #statusFilter(String)} (V102). */
+    @Transactional(readOnly = true)
+    public PageResponse<TaskResponse> getAll(
+            int page, int size, Long assignedTo, String status, String type,
+            Long leadId, Long studentId, String fromDate, String toDate, String pipeline) {
         // SALES_MANAGER uchun assignedTo filtri majburlab qo'yiladi —
         // so'rovdagi qiymat e'tiborga olinmaydi.
         Long effectiveAssignee = leadAccessService.resolveOperatorScope().orElse(assignedTo);
+        Optional<StatusFilter> pipelineFilter = statusFilter(pipeline);
 
         Pageable pageable = PageRequest.of(
             Math.max(page, 0),
             Math.min(Math.max(size, 1), 100),
             Sort.by("dueAt").ascending());
 
-        Page<Task> tasks = taskRepository.findAll(
-            buildSpec(effectiveAssignee, status, type, leadId, studentId, fromDate, toDate),
-            pageable);
+        Specification<Task> spec = buildSpec(effectiveAssignee, status, type, leadId, studentId, fromDate, toDate);
+        if (pipelineFilter.isPresent()) {
+            spec = spec.and(taskSpec(pipelineFilter.get()));
+        }
+        Page<Task> tasks = taskRepository.findAll(spec, pageable);
         return toPageResponse(tasks);
     }
 
@@ -582,7 +608,14 @@ public class TaskService {
      */
     @Transactional(readOnly = true)
     public PageResponse<TaskResponse> getMy(String filter, int page, int size) {
+        return getMy(filter, page, size, null);
+    }
+
+    /** {@code pipeline} — {@link #statusFilter(String)} (V102). */
+    @Transactional(readOnly = true)
+    public PageResponse<TaskResponse> getMy(String filter, int page, int size, String pipeline) {
         User current = leadAccessService.getCurrentUserOrThrow();
+        Optional<StatusFilter> pipelineFilter = statusFilter(pipeline);
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime tomorrow = now.toLocalDate().plusDays(1).atStartOfDay();
 
@@ -605,6 +638,9 @@ public class TaskService {
             default -> throw new BadRequestException(
                 "Noto'g'ri filter: " + filter + " (today, overdue, week, all)");
         }
+        if (pipelineFilter.isPresent()) {
+            spec = spec.and(taskSpec(pipelineFilter.get()));
+        }
 
         Pageable pageable = PageRequest.of(
             Math.max(page, 0),
@@ -623,9 +659,22 @@ public class TaskService {
 
     @Transactional(readOnly = true)
     public TaskStatsResponse getStats() {
+        return getStats(null);
+    }
+
+    /**
+     * {@code pipeline} — {@link #statusFilter(String)} (V102). Filtr yo'q bo'lsa (rolga yashirin voronka yo'q va
+     * voronka berilmagan) — avvalgi JPQL so'rovlar, aks holda {@link #filteredStats}.
+     */
+    @Transactional(readOnly = true)
+    public TaskStatsResponse getStats(String pipeline) {
         LocalDateTime now = LocalDateTime.now();
         LocalDateTime tomorrow = now.toLocalDate().plusDays(1).atStartOfDay();
         Optional<Long> scope = leadAccessService.resolveOperatorScope();
+        Optional<StatusFilter> pipelineFilter = statusFilter(pipeline);
+        if (pipelineFilter.isPresent()) {
+            return filteredStats(pipelineFilter.get(), scope.orElse(null), now, tomorrow);
+        }
 
         List<Object[]> buckets = scope
             .map(userId -> taskRepository.countOpenBucketsByUser(now, tomorrow, userId))
@@ -692,6 +741,134 @@ public class TaskService {
             counts.put(((Number) row[0]).longValue(), toLong(row[1]));
         }
         return counts;
+    }
+
+    // ── Voronka filtri (V102) ───────────────────────────────────────────
+
+    /** {@code pipelineId=all} — voronka cheklovisiz (lidsiz vazifalar ham). */
+    public static final String ALL_PIPELINES = LeadFilterSpecBuilder.ALL_PIPELINES;
+
+    /** Bo'sh {@code IN ()} o'rniga — hech bir bosqich kodiga teng emas. */
+    private static final String NO_CODE = "__NONE__";
+
+    /**
+     * Lid bosqichi bo'yicha shart: {@code exclude} — {@code status NOT IN codes}, aks holda {@code IN};
+     * {@code allowLeadless} — lidsiz (o'quvchi / umumiy) vazifalar ham o'tadi.
+     */
+    private record StatusFilter(List<String> codes, boolean exclude, boolean allowLeadless) {
+
+        Predicate on(CriteriaBuilder cb, Expression<String> status) {
+            Predicate in = status.in(codes);
+            return exclude ? cb.not(in) : in;
+        }
+    }
+
+    /**
+     * Vazifalar voronka filtri ({@code GET /api/tasks}, {@code /my}, {@code /stats}):
+     * <ul>
+     *   <li>id yoki kod — faqat shu voronkadagi LID vazifalari (lidsizlar chiqmaydi). Noma'lum — 400, rolga
+     *       ko'rinmaydigan ({@code visible_roles}) — 404 {@code leadPipeline.notFound}. Default voronka —
+     *       {@code status NOT IN (boshqa voronkalar)} (bosqichi o'chirilgan eski lidlar ham), boshqasi — {@code IN};</li>
+     *   <li>berilmagan / {@code all} — hamma KO'RINADIGAN voronkalar + lidsiz vazifalar: rolga yashirin voronka
+     *       ({@link LeadScope#hiddenStatuses()}) bo'lsa o'sha lidlar vazifalari chiqadi, bo'lmasa filtr yo'q
+     *       ({@code Optional.empty()} — avvalgi xulq).</li>
+     * </ul>
+     * Mas'ul doirasi (SALES_MANAGER — faqat o'ziniki) alohida, o'zgarmagan.
+     */
+    private Optional<StatusFilter> statusFilter(String raw) {
+        if (raw != null && !raw.isBlank() && !ALL_PIPELINES.equalsIgnoreCase(raw.trim())) {
+            LeadStageService.PipelineView p = leadStageService.requirePipeline(raw);
+            leadAccessService.requireVisiblePipeline(p.id());
+            boolean isDefault = Objects.equals(p.id(), leadStageService.defaultPipelineId());
+            Set<String> codes = isDefault
+                ? leadStageService.codesOutsidePipeline(p.id())
+                : leadStageService.codesOfPipeline(p.id());
+            return Optional.of(new StatusFilter(codes.isEmpty() ? List.of(NO_CODE) : List.copyOf(codes),
+                isDefault, false));
+        }
+        Set<String> hidden = leadAccessService.currentScope().hiddenStatuses();
+        if (hidden.isEmpty()) {
+            return Optional.empty();
+        }
+        return Optional.of(new StatusFilter(List.copyOf(hidden), true, true));
+    }
+
+    private static Specification<Task> taskSpec(StatusFilter f) {
+        return (root, query, cb) -> {
+            if (f.allowLeadless()) {
+                Join<Task, Lead> lead = root.join("lead", JoinType.LEFT);
+                return cb.or(cb.isNull(lead.get("id")), f.on(cb, lead.get("status")));
+            }
+            return f.on(cb, root.join("lead").get("status"));
+        };
+    }
+
+    /** {@link #getStats(String)} ning filtrli varianti — Criteria (JPQL variantlari ko'paymasin). */
+    private TaskStatsResponse filteredStats(StatusFilter f, Long userId, LocalDateTime now, LocalDateTime tomorrow) {
+        Specification<Task> open = Specification.<Task>where((root, q, cb) ->
+            cb.equal(root.get("status"), TaskStatus.OPEN)).and(taskSpec(f));
+        if (userId != null) {
+            open = open.and((root, q, cb) -> cb.equal(root.get("assignedTo").get("id"), userId));
+        }
+        long overdue = taskRepository.count(open.and((root, q, cb) -> cb.lessThan(root.get("dueAt"), now)));
+        long today = taskRepository.count(open.and((root, q, cb) -> cb.and(
+            cb.greaterThanOrEqualTo(root.get("dueAt"), now), cb.lessThan(root.get("dueAt"), tomorrow))));
+        long upcoming = taskRepository.count(open.and((root, q, cb) ->
+            cb.greaterThanOrEqualTo(root.get("dueAt"), tomorrow)));
+
+        Set<String> closed = leadStageService.closedCodes();
+        List<String> closedCodes = closed.isEmpty() ? List.of(NO_CODE) : List.copyOf(closed);
+        Specification<Lead> noTaskSpec = (root, q, cb) -> {
+            Subquery<Long> sub = q.subquery(Long.class);
+            Root<Task> t = sub.from(Task.class);
+            sub.select(t.get("id")).where(cb.equal(t.get("lead"), root), cb.equal(t.get("status"), TaskStatus.OPEN));
+            List<Predicate> ps = new java.util.ArrayList<>(List.of(
+                cb.not(root.get("status").in(closedCodes)),
+                cb.not(cb.exists(sub)),
+                f.on(cb, root.get("status"))));
+            if (userId != null) {
+                ps.add(cb.equal(root.get("assignedUser").get("id"), userId));
+            }
+            return cb.and(ps.toArray(Predicate[]::new));
+        };
+        long noTask = leadRepository.count(noTaskSpec);
+
+        List<TaskUserStatsDto> byUser = userId != null ? List.of() : groupedByUser(open, now, tomorrow);
+        return TaskStatsResponse.builder()
+            .overdue(overdue)
+            .today(today)
+            .upcoming(upcoming)
+            .noTask(noTask)
+            .byUser(byUser)
+            .build();
+    }
+
+    /** {@link TaskRepository#countOpenGroupedByUser} bilan bir xil ustunlar, ixtiyoriy shart bilan. */
+    private List<TaskUserStatsDto> groupedByUser(Specification<Task> filter, LocalDateTime now,
+                                                 LocalDateTime tomorrow) {
+        CriteriaBuilder cb = em.getCriteriaBuilder();
+        CriteriaQuery<Object[]> q = cb.createQuery(Object[].class);
+        Root<Task> t = q.from(Task.class);
+        Join<Task, User> u = t.join("assignedTo");
+        Expression<Long> overdue = cb.sum(cb.<Long>selectCase()
+            .when(cb.lessThan(t.get("dueAt"), now), 1L).otherwise(0L));
+        Expression<Long> today = cb.sum(cb.<Long>selectCase()
+            .when(cb.and(cb.greaterThanOrEqualTo(t.get("dueAt"), now), cb.lessThan(t.get("dueAt"), tomorrow)), 1L)
+            .otherwise(0L));
+        Expression<Long> total = cb.count(t);
+        q.multiselect(u.get("id"), u.get("firstName"), u.get("lastName"), overdue, today, total)
+            .where(filter.toPredicate(t, q, cb))
+            .groupBy(u.get("id"), u.get("firstName"), u.get("lastName"))
+            .orderBy(cb.desc(total));
+        return em.createQuery(q).getResultList().stream()
+            .map(r -> TaskUserStatsDto.builder()
+                .userId((Long) r[0])
+                .name((Objects.toString(r[1], "") + " " + Objects.toString(r[2], "")).trim())
+                .overdue(toLong(r[3]))
+                .today(toLong(r[4]))
+                .totalOpen(toLong(r[5]))
+                .build())
+            .collect(Collectors.toList());
     }
 
     // ── Yordamchilar ────────────────────────────────────────────────────
@@ -851,6 +1028,7 @@ public class TaskService {
             .createdByName(formatUserName(task.getCreatedBy()))
             .leadId(task.getLead() != null ? task.getLead().getId() : null)
             .leadName(task.getLead() != null ? task.getLead().getFullName() : null)
+            .leadPipelineCode(leadPipelineCode(task.getLead()))
             .studentId(task.getStudent() != null ? task.getStudent().getId() : null)
             .studentName(formatStudentName(task.getStudent()))
             .completedAt(task.getCompletedAt())
@@ -861,6 +1039,18 @@ public class TaskService {
             .createdAt(task.getCreatedAt())
             .updatedAt(task.getUpdatedAt())
             .build();
+    }
+
+    /**
+     * V102: lid voronkasi kodi — bosqich keshidan ({@link LeadStageService}, bazaga so'rov yo'q). Lid ro'yxat so'rovida
+     * {@code @EntityGraph} bilan keladi (lid nomi kabi) — qo'shimcha N+1 yo'q.
+     */
+    private String leadPipelineCode(Lead lead) {
+        if (lead == null) {
+            return null;
+        }
+        return leadStageService.pipeline(leadStageService.pipelineIdOf(lead.getStatus()))
+            .map(LeadStageService.PipelineView::code).orElse(null);
     }
 
     private static String formatUserName(User user) {

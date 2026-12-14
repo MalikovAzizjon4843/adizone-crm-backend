@@ -20,11 +20,15 @@ public final class UtmDtos {
                                  String utmContent, String utmTerm, Boolean archived) {
     }
 
-    /** {@code url} — tayyor havola (to'g'ri kodlangan); {@code leads} — shu UTM to'plami bilan kelgan lidlar. */
+    /**
+     * {@code url} — tayyor havola (to'g'ri kodlangan); {@code leads} — shu UTM to'plami bilan kelgan lidlar (barcha
+     * voronkalar); {@code leadsSales} / {@code leadsHr} (V102) — ulardan "Sotuv" (SALES) va "Vakansiya" (HR)
+     * voronkalaridagilari (lid bosqichi bo'yicha; boshqa voronkalar lidlari faqat {@code leads} da).
+     */
     public record UtmLinkResponse(Long id, String name, String baseUrl, String utmSource, String utmMedium,
                                   String utmCampaign, String utmContent, String utmTerm, String url, long leads,
-                                  boolean archived, Long createdById, String createdByName,
-                                  LocalDateTime createdAt, LocalDateTime updatedAt) {
+                                  long leadsSales, long leadsHr, boolean archived, Long createdById,
+                                  String createdByName, LocalDateTime createdAt, LocalDateTime updatedAt) {
     }
 
     public record Option(String value, long leads) {

@@ -30,7 +30,10 @@ import org.springframework.transaction.annotation.Transactional;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -45,6 +48,9 @@ import java.util.stream.Collectors;
 @Service
 @RequiredArgsConstructor
 public class BalanceTransactionService {
+
+    /** Ko'chirish zanjiri chuqurligi chegarasi (amalda 1–3; himoya — buzuq ma'lumotda cheksiz sikl bo'lmasin). */
+    private static final int MAX_CARRY_HOPS = 20;
 
     private static final Set<BalanceTransactionType> PAYMENT_LINKED =
         Set.of(BalanceTransactionType.PAYMENT, BalanceTransactionType.DISCOUNT);
@@ -77,7 +83,62 @@ public class BalanceTransactionService {
                 .filter(t -> PAYMENT_LINKED.contains(t.getType()) && t.getReferenceId() != null)
                 .map(BalanceTransaction::getReferenceId).collect(Collectors.toSet()))
             .stream().collect(Collectors.toMap(Payment::getId, Function.identity()));
-        return rows.stream().map(t -> toHistoryDto(t, periods, payments)).toList();
+        Map<Long, String> carriedFrom = carriedSourceGroupNames(periods.values());
+        return rows.stream().map(t -> toHistoryDto(t, periods, payments, carriedFrom)).toList();
+    }
+
+    /**
+     * Ko'chirilgan davrlar (V100) → zanjirdagi eng birinchi manba davr guruhining nomi: {@code periodId → groupName}.
+     * Zanjir {@code carried_from_period_id} bo'yicha bosqichma-bosqich yuklanadi (har bo'g'in — bitta so'rov; amalda
+     * 1–3 bo'g'in). FK yo'q — manba davr o'chirilgan bo'lsa topilgan eng chuqur manba olinadi; sikl — {@code seen}.
+     */
+    private Map<Long, String> carriedSourceGroupNames(Collection<BillingPeriod> shown) {
+        List<BillingPeriod> carried = shown.stream().filter(BillingPeriod::carried).toList();
+        if (carried.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, BillingPeriod> known = new HashMap<>();
+        shown.forEach(p -> known.put(p.getId(), p));
+        Set<Long> pending = carried.stream().map(BillingPeriod::getCarriedFromPeriodId)
+            .filter(id -> !known.containsKey(id)).collect(Collectors.toSet());
+        for (int hop = 0; !pending.isEmpty() && hop < MAX_CARRY_HOPS; hop++) {
+            Set<Long> next = new HashSet<>();
+            for (BillingPeriod p : periodRepository.findAllById(pending)) {
+                known.put(p.getId(), p);
+                if (p.carried() && !known.containsKey(p.getCarriedFromPeriodId())) {
+                    next.add(p.getCarriedFromPeriodId());
+                }
+            }
+            next.removeAll(known.keySet());
+            pending = next;
+        }
+        Map<Long, Long> rootSg = new HashMap<>();
+        for (BillingPeriod p : carried) {
+            BillingPeriod cur = p;
+            Set<Long> seen = new HashSet<>();
+            while (cur.carried() && seen.add(cur.getId())) {
+                BillingPeriod src = known.get(cur.getCarriedFromPeriodId());
+                if (src == null) {
+                    break;
+                }
+                cur = src;
+            }
+            if (cur != p) {
+                rootSg.put(p.getId(), cur.getStudentGroupId());
+            }
+        }
+        Map<Long, String> sgNames = new HashMap<>();
+        for (StudentGroup sg : studentGroupRepository.findAllById(new HashSet<>(rootSg.values()))) {
+            sgNames.put(sg.getId(), groupName(sg));
+        }
+        Map<Long, String> out = new HashMap<>();
+        rootSg.forEach((periodId, sgId) -> {
+            String name = sgNames.get(sgId);
+            if (name != null && !name.isEmpty()) {
+                out.put(periodId, name);
+            }
+        });
+        return out;
     }
 
     /**
@@ -138,7 +199,7 @@ public class BalanceTransactionService {
             .note(note.trim())
             .build());
         snapshotService.refresh(sg);
-        return toHistoryDto(tx, Map.of(), Map.of());
+        return toHistoryDto(tx, Map.of(), Map.of(), Map.of());
     }
 
     /**
@@ -182,7 +243,8 @@ public class BalanceTransactionService {
             .note("Qo'lda ko'chirildi ← " + groupName(a) + ": " + note.trim()).build());
         snapshotService.refresh(a);
         snapshotService.refresh(b);
-        return List.of(toHistoryDto(out, Map.of(), Map.of()), toHistoryDto(in, Map.of(), Map.of()));
+        return List.of(toHistoryDto(out, Map.of(), Map.of(), Map.of()),
+            toHistoryDto(in, Map.of(), Map.of(), Map.of()));
     }
 
     public static String typeLabel(BalanceTransactionType type) {
@@ -226,7 +288,7 @@ public class BalanceTransactionService {
     }
 
     private BalanceHistoryItemDto toHistoryDto(BalanceTransaction t, Map<Long, BillingPeriod> periods,
-                                               Map<Long, Payment> payments) {
+                                               Map<Long, Payment> payments, Map<Long, String> carriedFrom) {
         String createdBy = null;
         if (t.getCreatedBy() != null) {
             createdBy = ((t.getCreatedBy().getFirstName() != null ? t.getCreatedBy().getFirstName() : "")
@@ -251,7 +313,8 @@ public class BalanceTransactionService {
             .relatedTxId(t.getRelatedTxId())
             .billingPeriod(period != null
                 ? new BalanceHistoryItemDto.PeriodRef(period.getPeriodStart(), period.getPeriodEnd(),
-                    period.getAmount(), period.getProratedLessons(), period.getLessonPrice()) : null)
+                    period.getAmount(), period.getProratedLessons(), period.getLessonPrice(),
+                    period.carried(), period.carried() ? carriedFrom.get(period.getId()) : null) : null)
             .paymentId(paymentId)
             .receiptNumber(payment != null ? payment.getReceiptNumber() : null)
             .groupId(t.getStudentGroup() != null && t.getStudentGroup().getGroup() != null

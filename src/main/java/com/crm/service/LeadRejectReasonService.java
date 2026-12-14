@@ -10,6 +10,7 @@ import com.crm.entity.enums.UserRole;
 import com.crm.exception.CodedException;
 import com.crm.exception.ResourceNotFoundException;
 import com.crm.repository.LeadRejectReasonRepository;
+import com.crm.repository.LeadRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -33,6 +34,7 @@ public class LeadRejectReasonService {
     private final LeadRejectReasonRepository repository;
     private final LeadAccessService leadAccessService;
     private final LeadStageService leadStageService;
+    private final LeadRepository leadRepository;
 
     /** Tekshirilgan sabab va izoh. {@code reason} — calls ilovasidan sababsiz kelganda null. */
     public record Resolved(LeadRejectReason reason, String comment) {
@@ -60,6 +62,30 @@ public class LeadRejectReasonService {
             .map(LeadRejectReasonService::toResponse).toList();
     }
 
+    /**
+     * Qo'ng'iroqlar ilovasi (V102, {@code GET /api/calls/app/lead-reject-reasons}): faol sabablar — voronka sabablari va
+     * voronkasizlar. Voronka: {@code leadId} berilsa — lid bosqichi voronkasi (yo'q lid — 404); aks holda
+     * {@code pipelineIdOrCode} (noma'lum — 400 {@code leadPipeline.notFound}); ikkalasi ham yo'q — DEFAULT voronka
+     * (eski ilova parametrsiz chaqiradi — HR sabablari chiqmasin). Default voronka ham yo'q — hammasi.
+     */
+    @Transactional(readOnly = true)
+    public List<LeadRejectReasonResponse> listForCallsApp(Long leadId, String pipelineIdOrCode) {
+        Long pipelineId;
+        if (leadId != null) {
+            String status = leadRepository.findById(leadId)
+                .orElseThrow(() -> new ResourceNotFoundException("Lead", leadId))
+                .getStatus();
+            pipelineId = leadStageService.pipelineIdOf(status);
+        } else if (pipelineIdOrCode != null && !pipelineIdOrCode.isBlank()) {
+            pipelineId = leadStageService.requirePipeline(pipelineIdOrCode).id();
+        } else {
+            pipelineId = leadStageService.defaultPipelineId();
+        }
+        return repository.findByIsActiveTrueOrderBySortOrderAscIdAsc().stream()
+            .filter(r -> pipelineId == null || r.getPipelineId() == null || pipelineId.equals(r.getPipelineId()))
+            .map(LeadRejectReasonService::toResponse).toList();
+    }
+
     @Transactional
     @Audited(action = AuditAction.CREATE, entity = "LeadRejectReason",
         summary = "'Yangi rad etish sababi: ' + #result.name",
@@ -69,7 +95,9 @@ public class LeadRejectReasonService {
         if (request == null) {
             throw CodedException.badRequest("leadRejectReason.name.required");
         }
-        String name = requireName(request.getName(), null);
+        Long pipelineId = request.getPipelineId() != null
+            ? leadStageService.requirePipeline(request.getPipelineId()).id() : null;
+        String name = requireName(request.getName(), null, pipelineId);
         LeadRejectReason saved = repository.save(LeadRejectReason.builder()
             .name(name)
             .requiresComment(Boolean.TRUE.equals(request.getRequiresComment()))
@@ -77,8 +105,7 @@ public class LeadRejectReasonService {
                 ? requireSortOrder(request.getSortOrder())
                 : repository.findMaxSortOrder() + 1)
             .isActive(request.getIsActive() == null || request.getIsActive())
-            .pipelineId(request.getPipelineId() != null
-                ? leadStageService.requirePipeline(request.getPipelineId()).id() : null)
+            .pipelineId(pipelineId)
             .build());
         return toResponse(saved);
     }
@@ -95,10 +122,18 @@ public class LeadRejectReasonService {
         if (request == null) {
             return toResponse(reason);
         }
-        if (request.getName() != null) {
-            String name = requireName(request.getName(), id);
-            AuditContext.change("name", reason.getName(), name);
-            reason.setName(name);
+        // V102: nom voronka ichida noyob — voronka o'zgarsa ham (nom berilmagan bo'lsa joriy nom) tekshiriladi
+        Long targetPipeline = Boolean.TRUE.equals(request.getClearPipeline()) ? null
+            : request.getPipelineId() != null ? leadStageService.requirePipeline(request.getPipelineId()).id()
+            : reason.getPipelineId();
+        boolean pipelineChanged = !java.util.Objects.equals(targetPipeline, reason.getPipelineId());
+        if (request.getName() != null || pipelineChanged) {
+            String name = requireName(request.getName() != null ? request.getName() : reason.getName(), id,
+                targetPipeline);
+            if (!name.equals(reason.getName())) {
+                AuditContext.change("name", reason.getName(), name);
+                reason.setName(name);
+            }
         }
         if (request.getRequiresComment() != null) {
             AuditContext.change("requiresComment", reason.getRequiresComment(), request.getRequiresComment());
@@ -111,13 +146,9 @@ public class LeadRejectReasonService {
             AuditContext.change("isActive", reason.getIsActive(), request.getIsActive());
             reason.setIsActive(request.getIsActive());
         }
-        if (Boolean.TRUE.equals(request.getClearPipeline())) {
-            AuditContext.change("pipelineId", reason.getPipelineId(), null);
-            reason.setPipelineId(null);
-        } else if (request.getPipelineId() != null) {
-            Long pid = leadStageService.requirePipeline(request.getPipelineId()).id();
-            AuditContext.change("pipelineId", reason.getPipelineId(), pid);
-            reason.setPipelineId(pid);
+        if (pipelineChanged) {
+            AuditContext.change("pipelineId", reason.getPipelineId(), targetPipeline);
+            reason.setPipelineId(targetPipeline);
         }
         return toResponse(repository.save(reason));
     }
@@ -169,7 +200,12 @@ public class LeadRejectReasonService {
         return new Resolved(reason, comment);
     }
 
-    private String requireName(String raw, Long excludeId) {
+    /**
+     * Nom: bo'sh emas, {@link LeadRejectReason#NAME_MAX} gacha, va V102 dan beri <b>voronka ichida</b> noyob (registrsiz):
+     * bir xil nom boshqa voronkada bo'lishi mumkin (HR "Boshqa" va sotuv "Boshqa"), lekin voronkasiz (NULL — hammasi
+     * uchun) sabab har qaysi voronka bilan kesishadi — u holda takror.
+     */
+    private String requireName(String raw, Long excludeId, Long pipelineId) {
         String name = trimToNull(raw);
         if (name == null) {
             throw CodedException.badRequest("leadRejectReason.name.required");
@@ -182,6 +218,7 @@ public class LeadRejectReasonService {
         // Sabablar bir necha o'nta — butun ro'yxatni solishtirish arzon va nullable-parametrli so'rovsiz
         boolean duplicate = repository.findAll().stream()
             .filter(r -> excludeId == null || !excludeId.equals(r.getId()))
+            .filter(r -> pipelineId == null || r.getPipelineId() == null || pipelineId.equals(r.getPipelineId()))
             .anyMatch(r -> r.getName() != null && r.getName().trim().toLowerCase(Locale.ROOT).equals(key));
         if (duplicate) {
             throw CodedException.badRequest("leadRejectReason.name.duplicate", name);

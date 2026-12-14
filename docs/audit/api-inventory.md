@@ -10,6 +10,50 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-14, 3-qism): HR rad etish sabablari, vazifalar voronka filtri, ko'chirilgan davr belgisi, UTM havola lidlari voronka bo'yicha, ilova sabablari voronka bo'yicha (V102)
+
+**Migratsiya** `V102__hr_reject_reasons.sql` (V101 dan keyin, qo'lda, idempotent, ASCII; oldin
+[docs/ops/v102-hr-reasons-diag.sql](../ops/v102-hr-reasons-diag.sql) — faqat o'qiydi). Yangi ustun yo'q:
+- voronkasiz (`pipeline_id IS NULL` — "hamma voronka") sabablar → `SALES` (topilmasa — default voronka). Faqat
+  birinchi bajarishda: HR da V102 sabablaridan biri bo'lsa qadam o'tkaziladi. Shuning uchun admin keyin ataylab
+  voronkasiz qilgan sabab qayta bajarishda yana SALES ga bog'lanmaydi;
+- nom noyobligi: global `ux_lead_reject_reasons_name` o'rniga voronka ichida `ux_lead_reject_reasons_pipeline_name`
+  `(COALESCE(pipeline_id, 0), lower(btrim(name)))`. Takror bo'lsa indeks qo'yilmaydi (NOTICE), eskisi ham qoladi;
+- HR sabablari (`HR` voronkasi, shu voronkada shu nom bo'lmasa): "Nomzod mos kelmadi", "Javob bermadi /
+  bog'lanib bo'lmadi", "Boshqa ish topdi", "Maosh/shart to'g'ri kelmadi", "Boshqa" (`requiresComment = true`).
+  `LeadRejectReasonSeeder` (bo'sh jadval: H2, yangi o'rnatish) ham shunday yozadi: sotuv sabablari SALES ga, HR
+  sabablari HR ga.
+
+| Metod | Yo'l | Rollar | Izoh |
+|---|---|---|---|
+| GET | `/api/students/{id}/balance-history` | (avvalgidek) | `billingPeriod` ga `carried` (boolean) va `carriedFromGroupName` qo'shildi. Ko'chirilgan davr (V100, `carried_from_period_id`) — `true` va zanjirdagi **eng birinchi** manba guruh nomi (A → B → C da C davri uchun A). Oddiy davr — `false` / `null`. Manba davr o'chirilgan bo'lsa (FK yo'q) — topilgan eng chuqur manba guruhi; birinchi bo'g'in ham bo'lmasa — `null`. Frontenddagi taxminiy qoida endi kerak emas (SG 551 kabi ikki marta ko'chirilgan davr ham belgilanadi) |
+| GET | `/api/leads/reject-reasons?pipelineId=` | (avvalgidek) | Qoida o'zgarmagan (shu voronka + voronkasizlar). V102 dan keyin `pipelineId=HR` — faqat HR sabablari, `pipelineId=SALES` — faqat sotuv sabablari. **`pipelineId` siz — hammasi (HR sabablari ham)**: rad etish oynasi lid voronkasini yuborishi kerak |
+| POST / PATCH | `/api/leads/reject-reasons[/{id}]` | SA, ADMIN | `leadRejectReason.name.duplicate` endi **voronka ichida**: bir xil nom boshqa voronkada bo'lishi mumkin; voronkasiz sabab har qaysi voronkadagi bir xil nom bilan takror. PATCH da voronka o'zgarsa (`pipelineId` / `clearPipeline`) nom ham qayta tekshiriladi |
+| GET | `/api/tasks?pipelineId=` | (avvalgidek) | **Ixtiyoriy** `pipelineId` (id yoki kod, masalan `HR`): faqat shu voronkadagi lid vazifalari, lidsiz vazifalar chiqmaydi. Default voronka — `status NOT IN (boshqa voronkalar)` (bosqichi o'chirilgan eski lidlar ham). Noma'lum — 400 `leadPipeline.notFound`; rolga ko'rinmaydigan (`visible_roles`) — **404** `leadPipeline.notFound`. Berilmagan yoki `all` — ko'rinadigan voronkalar va lidsiz vazifalar (SA / ADMIN / SH uchun avvalgidek hammasi) |
+| GET | `/api/tasks/my?filter=&pipelineId=` | (avvalgidek) | `today` / `overdue` / `week` / `all` + shu `pipelineId` qoidasi |
+| GET | `/api/tasks/stats?pipelineId=` | (avvalgidek) | `overdue`, `today`, `upcoming`, `byUser` — shu voronka lid vazifalari; `noTask` — shu voronkadagi yopilmagan, ochiq vazifasiz lidlar. `pipelineId` siz — avvalgi so'rovlar |
+| GET | `/api/calls/app/lead-reject-reasons?leadId=&pipelineId=` | qurilma (`X-Device-Token`) | Ixtiyoriy `leadId` (lid bosqichi voronkasi; yo'q lid — **404**) yoki `pipelineId` (id yoki kod, registrsiz; noma'lum — 400 `leadPipeline.notFound`); ikkalasi berilsa — `leadId`. **Parametrsiz (hozirgi ilova) — faqat default (SALES) voronka sabablari va voronkasizlar**, HR sabablari chiqmaydi (oldin — hamma faol sabablar). Shakl avvalgidek (`GET /api/leads/reject-reasons` bilan bir xil). `calls/CallAppController`, `LeadRejectReasonService.listForCallsApp` |
+| — | `TaskResponse` (barcha `/api/tasks/**`, `/api/leads/{id}/tasks`, lid lentasi `openTasks`, `/complete` javobi) | — | Yangi `leadPipelineCode` (masalan `SALES`, `HR`): lid bosqichi voronkasi (noma'lum eski bosqich — default voronka); lidsiz vazifa — `null`. Bosqich keshidan olinadi, lid ro'yxat so'rovida `@EntityGraph` bilan keladi — qo'shimcha so'rov (N+1) yo'q |
+| GET | `/api/utm-links`, `/api/utm-links/{id}` (POST / PATCH javobi ham) | (avvalgidek) | `leads` dan tashqari `leadsSales` va `leadsHr`: shu UTM to'plamli lidlardan bosqichi `SALES` / `HR` voronkasida bo'lganlari (noma'lum eski bosqich — default voronka). Boshqa (admin yaratgan) voronkalar lidlari faqat `leads` da |
+
+**Xulq o'zgarishi (SALES_MANAGER).** HR standart holda SM ga ko'rinmaydi (`visible_roles`). Endi
+`/api/tasks`, `/my`, `/stats` da uning HR lidlaridagi vazifalari ham chiqmaydi. Oldin vazifa ko'rinardi, lekin lid
+kartasi 404 berardi. SA / ADMIN / SH uchun o'zgarish yo'q (ular uchun yashirin voronka yo'q).
+
+**Diagnoz — HR lidlariga "Yangi lid: bog'lanish" (o'zgartirilmadi).** Vazifa `TaskService.createInitialTaskIfRequired`
+da yaratiladi: lid tushgan **boshlang'ich bosqich** `requires_task = true` bo'lsa va lidda ochiq vazifa bo'lmasa.
+Yaratiladigan joylar: ochiq forma, Meta, Excel import, kanbanda tez qo'shish. Voronka tekshirilmaydi. HR ning
+boshlang'ich bosqichi odatda `VAKANSIYA`: seed'da `requires_task = false`, V101 bu bayroqqa tegmaydi. Demak prodda
+`VAKANSIYA.requires_task` qanday bo'lsa, shunday bo'ladi. Tekshirish: diag SQL 5-6. Mas'ul — Meta uchun
+`meta.task-assignee-user-id`, u bo'lmasa `leads.default_assignee_user_id`. Bu qoida sotuv bilan umumiy: HR lidi va
+vazifasi sotuvchiga tushishi mumkin. Agar u SALES_MANAGER bo'lsa, HR unga ko'rinmaydi.
+
+**Testlar**: `security/LeadPipelineV102Test` (7; 1 tasi faqat pgtest — V102 qayta bajarish va diag SQL;
+`taskResponse_leadPipelineCode_fromLeadStage_noNPlusOne` — so'rovlar soni vazifalar soniga bog'liq emas),
+`calls/CallAppRejectReasonsPipelineTest` (1),
+`billing/TransferCarryTest#balanceHistory_carriedPeriodRef_pointsToFirstSourceGroup_sg551`.
+pgtest profili endi V102 ni ham bajaradi.
+
 ## Yangilanishlar (2026-12-14, 2-qism): voronkalar (Sotuv / Vakansiya) va sayt UTM atributsiyasi (V101)
 
 **Migratsiya** `V101__lead_pipelines_utm.sql` (V100 dan keyin, qo'lda, idempotent; oldin
@@ -467,7 +511,7 @@ Testlar: `security/LeadRejectReasonTest`, `security/LeadExtendedFilterTest`, `ca
 | `POST /api/leads` (kanban tez qo'shish) | SA, A, SH, SM | Yangi `rejectReasonId`, `rejectComment`: `status` rad etish bosqichi bo'lsa — yuqoridagi qoidalar |
 | `POST /api/leads/bulk-status` | SA, A, SH, SM | **YANGI.** `{leadIds: [1–200], status, amount?, rejectReasonId?, rejectComment?}`. So'rov darajasida 400 (hech bir lid tegilmaydi): hajm (`lead.bulkStatus.size`), noma'lum/nofaol bosqich, konvert bosqichi (`lead.status.convertedManually` matni), rad etish sababi qoidalari. Har lid **alohida tranzaksiyada** aynan `PATCH /status` mantig'i bilan (summa, vazifa majburiyligi, yopilganda vazifalar bekor, tarix, STATUS_CHANGE audit). Allaqachon shu bosqichda — `skipped`. SM — faqat o'z lidlari, begonasi `failed: lead.notFound`. Javob: `{requested, updated, skipped, failed: [{leadId, reason}]}` |
 | `PATCH /api/calls/app/calls/{id}/result` | qurilma | Tanada yangi **ixtiyoriy** `rejectReasonId`, `rejectComment` — eski ilova versiyalari sababsiz rad etadi (sabab `null`). Berilsa: nofaol — 400 `leadRejectReason.inactive`; `requiresComment` — `rejectComment`, bo'lmasa qo'ng'iroq `note` i izoh bo'ladi, ikkalasi ham bo'sh — 400 `lead.rejectComment.required` |
-| `GET /api/calls/app/lead-reject-reasons` | qurilma | **YANGI.** Faol sabablar (`GET /api/leads/reject-reasons` shakli) |
+| `GET /api/calls/app/lead-reject-reasons` | qurilma | **YANGI.** Faol sabablar (`GET /api/leads/reject-reasons` shakli). V102: `?leadId=` / `?pipelineId=`, parametrsiz — default voronka (yuqoridagi 2026-12-14, 3-qism) |
 | `LeadResponse` (ro'yxat, karta, status/yaratish javoblari) | — | Yangi: `stageCategory`, `rejectReasonId`, `rejectReasonName`, `rejectComment`, `rejectedAt` (birinchi rad etilish) |
 | `GET /api/leads/{id}/history` | — | Har yozuvda yangi `rejectReasonId`, `rejectReasonName`, `rejectComment` (REJECTED ga o'tishda; nofaol sabab ham nomi bilan) |
 | `GET /api/leads/{id}/timeline` | — | `STAGE_CHANGED` payload'ida yangi `rejectReasonId`, `rejectReasonName`, `rejectComment` |
@@ -2739,7 +2783,7 @@ Shablon yuklab olish endpointi lid importi uchun YO'Q (amoCRM eksport fayli kuti
   - `NextTask` (`:37-50`): `type: String` (default CALL), `title: String` (bo'sh bo'lsa tur nomi), `dueAt: LocalDateTime` `@NotNull`, `allDay: Boolean`
 - `TaskPostponeRequest` (`dto/request/TaskPostponeRequest.java:9-15`): `dueAt: LocalDateTime` `@NotNull`; `allDay: Boolean`
 - `TaskReassignRequest` (`dto/request/TaskReassignRequest.java:7-11`): `userId: Long` `@NotNull(message="{task.assignedTo.required}")`
-- `TaskResponse` (`dto/response/TaskResponse.java:18-45`): `id: Long`, `uuid: UUID`, `title: String`, `description: String`, `type: TaskType`, `typeLabel: String`, `status: TaskStatus`, `statusLabel: String`, `dueAt: LocalDateTime`, `allDay: Boolean`, `state: LeadTaskState` (yopilganda NONE), `assignedToId: Long`, `assignedToName: String`, `createdById: Long`, `createdByName: String`, `leadId: Long`, `leadName: String`, `studentId: Long`, `studentName: String`, `completedAt: LocalDateTime`, `completedById: Long`, `completedByName: String`, `result: String`, `createdAt: LocalDateTime`, `updatedAt: LocalDateTime`
+- `TaskResponse` (`dto/response/TaskResponse.java:18-45`; V102 — `leadPipelineCode`): `id: Long`, `uuid: UUID`, `title: String`, `description: String`, `type: TaskType`, `typeLabel: String`, `status: TaskStatus`, `statusLabel: String`, `dueAt: LocalDateTime`, `allDay: Boolean`, `state: LeadTaskState` (yopilganda NONE), `assignedToId: Long`, `assignedToName: String`, `createdById: Long`, `createdByName: String`, `leadId: Long`, `leadName: String`, `studentId: Long`, `studentName: String`, `completedAt: LocalDateTime`, `completedById: Long`, `completedByName: String`, `result: String`, `createdAt: LocalDateTime`, `updatedAt: LocalDateTime`
   - `TaskType` = CALL ("Qo'ng'iroq"), MEETING ("Uchrashuv"), MESSAGE ("Xabar"), OTHER ("Boshqa") (`entity/enums/TaskType.java:12-17`) — JSON da faqat nomi
   - `TaskStatus` = OPEN, DONE, CANCELLED (`entity/enums/TaskStatus.java:13-17`)
 - `TaskCompleteResponse` (`dto/response/TaskCompleteResponse.java:25-40`): `task: TaskResponse`, `leadId: Long`, `leadHasOpenTask: boolean` (false → "yangi vazifa qo'shing" oynasi), `nextTask: TaskResponse` (null bo'lishi mumkin)

@@ -41,8 +41,13 @@ public class BalanceHistoryItemDto {
     /**
      * Davr: {@code amount} — joriy davr summasi; oxirgi davr (guruh shu davrda tugaydi) bo'lsa {@code proratedLessons}
      * va {@code lessonPrice} ("7 dars × 250 000"), to'liq davrda ikkalasi null.
+     *
+     * <p>{@code carried} — guruhga ko'chirishda boshqa yozilmadan o'tgan davr (V100,
+     * {@code billing_periods.carried_from_period_id}); {@code carriedFromGroupName} — zanjirdagi ENG BIRINCHI manba
+     * davr guruhi (A → B → C da C davri uchun A). Oddiy davrda {@code false} / null; manba davr topilmasa (o'chirilgan)
+     * — topilgan eng chuqur manba guruhi, birinchi bo'g'in ham yo'q bo'lsa null.
      */
     public record PeriodRef(LocalDate start, LocalDate end, BigDecimal amount, Integer proratedLessons,
-                            BigDecimal lessonPrice) {
+                            BigDecimal lessonPrice, boolean carried, String carriedFromGroupName) {
     }
 }

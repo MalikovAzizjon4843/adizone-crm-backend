@@ -43,7 +43,7 @@ public class CallAppController {
     private final CallExclusionService exclusionService;
     private final CallDeviceService deviceService;
     private final com.crm.service.LeadStageService leadStageService;
-    private final com.crm.repository.LeadRejectReasonRepository leadRejectReasonRepository;
+    private final com.crm.service.LeadRejectReasonService leadRejectReasonService;
     private final CallSearchService searchService;
     private final CallQueryService queryService;
     private final CallDeleteService deleteService;
@@ -162,11 +162,14 @@ public class CallAppController {
     /**
      * Faol rad etish sabablari (V95) — natija ekranida REJECTED bosqichi tanlanganda ({@code GET
      * /api/leads/reject-reasons} bilan bir xil shakl). Natijada {@code rejectReasonId} ixtiyoriy.
+     * V102: ixtiyoriy {@code leadId} (lid voronkasi) yoki {@code pipelineId} (id yoki kod); berilmasa — default (Sotuv)
+     * voronka sabablari va voronkasizlar (HR sabablari chiqmaydi).
      */
     @GetMapping(value = "/lead-reject-reasons")
-    public ApiResponse<List<com.crm.dto.response.LeadRejectReasonResponse>> leadRejectReasons() {
-        return ApiResponse.success(leadRejectReasonRepository.findByIsActiveTrueOrderBySortOrderAscIdAsc().stream()
-            .map(com.crm.service.LeadRejectReasonService::toResponse).toList());
+    public ApiResponse<List<com.crm.dto.response.LeadRejectReasonResponse>> leadRejectReasons(
+            @RequestParam(name = "leadId", required = false) Long leadId,
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
+        return ApiResponse.success(leadRejectReasonService.listForCallsApp(leadId, pipelineId));
     }
 
     /**

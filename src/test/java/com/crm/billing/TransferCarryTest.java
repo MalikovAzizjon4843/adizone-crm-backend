@@ -6,6 +6,7 @@ import com.crm.dto.request.FreezeStudentRequest;
 import com.crm.dto.request.PaymentRequest;
 import com.crm.dto.request.TransferCarryRepairRequest;
 import com.crm.dto.request.TransferGroupRequest;
+import com.crm.dto.response.BalanceHistoryItemDto;
 import com.crm.dto.response.FreezeDateDtos;
 import com.crm.dto.response.FreezeStudentResponse;
 import com.crm.dto.response.TransferCarryDtos.Report;
@@ -29,6 +30,7 @@ import com.crm.repository.GroupRepository;
 import com.crm.repository.GroupScheduleDayRepository;
 import com.crm.repository.StudentGroupRepository;
 import com.crm.repository.StudentRepository;
+import com.crm.service.BalanceTransactionService;
 import com.crm.service.PaymentService;
 import com.crm.service.StudentService;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -74,6 +76,7 @@ class TransferCarryTest extends AbstractBillingIT {
 
     @Autowired StudentService students;
     @Autowired PaymentService payments;
+    @Autowired BalanceTransactionService balances;
     @Autowired AccrualService accrual;
     @Autowired EnrollmentLifecycleService lifecycle;
     @Autowired TransferCarryRepairService repair;
@@ -325,6 +328,40 @@ class TransferCarryTest extends AbstractBillingIT {
         assertThat(refund.getAmount()).isEqualByComparingTo("541935");
         assertThat(refund.getRelatedTxId()).isEqualTo(in.getId());
         assertThat(balance(c)).isEqualByComparingTo("141935");
+    }
+
+    /** Balans tarixi: ko'chirilgan davr belgisi va zanjirdagi eng birinchi manba guruhi (SG 551: A → B → C). */
+    @Test
+    void balanceHistory_carriedPeriodRef_pointsToFirstSourceGroup_sg551() {
+        Ids[] chain = chain551(null);
+        Ids a = chain[0];
+        Ids b = chain[1];
+        Ids c = chain[2];
+        freeze(c, "12.12.2026");
+        String groupA = inTx(() -> groupRepo.findById(a.group()).orElseThrow().getGroupName());
+        assertThat(groupA).isNotBlank();
+
+        List<BalanceHistoryItemDto> historyC = inTx(() -> balances.getHistory(c.student(), c.group(), null, null));
+        BalanceHistoryItemDto refund = historyC.stream()
+            .filter(i -> i.getType() == BalanceTransactionType.PERIOD_REFUND).findFirst().orElseThrow();
+        assertThat(refund.getBillingPeriod()).isNotNull();
+        assertThat(refund.getBillingPeriod().carried()).isTrue();
+        // C ning davri B dan, B niki A dan — manba A (ikki marta ko'chirilgan)
+        assertThat(refund.getBillingPeriod().carriedFromGroupName()).isEqualTo(groupA);
+
+        // A ning o'z davri — oddiy
+        BalanceHistoryItemDto charge = inTx(() -> balances.getHistory(a.student(), a.group(), null, null)).stream()
+            .filter(i -> i.getType() == BalanceTransactionType.PERIOD_CHARGE).findFirst().orElseThrow();
+        assertThat(charge.getBillingPeriod().carried()).isFalse();
+        assertThat(charge.getBillingPeriod().carriedFromGroupName()).isNull();
+
+        // Manba davr o'chirilgan (FK yo'q, rollback) — topilgan eng chuqur manba: B
+        String groupB = inTx(() -> groupRepo.findById(b.group()).orElseThrow().getGroupName());
+        jdbc.update("DELETE FROM billing_periods WHERE id = ?", periods(a).get(0).getId());
+        BalanceHistoryItemDto refundAfter = inTx(() -> balances.getHistory(c.student(), c.group(), null, null))
+            .stream().filter(i -> i.getType() == BalanceTransactionType.PERIOD_REFUND).findFirst().orElseThrow();
+        assertThat(refundAfter.getBillingPeriod().carried()).isTrue();
+        assertThat(refundAfter.getBillingPeriod().carriedFromGroupName()).isEqualTo(groupB);
     }
 
     @Test

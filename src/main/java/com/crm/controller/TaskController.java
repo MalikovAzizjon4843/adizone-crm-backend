@@ -50,23 +50,29 @@ public class TaskController {
             @RequestParam(required = false) Long leadId,
             @RequestParam(required = false) Long studentId,
             @RequestParam(required = false) String fromDate,
-            @RequestParam(required = false) String toDate) {
+            @RequestParam(required = false) String toDate,
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
         return ResponseEntity.ok(ApiResponse.success(taskService.getAll(
-                page, size, assignedTo, status, type, leadId, studentId, fromDate, toDate)));
+                page, size, assignedTo, status, type, leadId, studentId, fromDate, toDate, pipelineId)));
     }
 
-    /** filter: today | overdue | week | all (bo'sh bo'lsa all). */
+    /**
+     * filter: today | overdue | week | all (bo'sh bo'lsa all). {@code pipelineId} (V102, ixtiyoriy): id / kod — faqat
+     * shu voronka lidlari vazifalari; berilmagan / {@code all} — ko'rinadigan voronkalar + lidsiz vazifalar.
+     */
     @GetMapping("/my")
     public ResponseEntity<ApiResponse<PageResponse<TaskResponse>>> getMy(
             @RequestParam(required = false) String filter,
             @RequestParam(defaultValue = "0") int page,
-            @RequestParam(defaultValue = "20") int size) {
-        return ResponseEntity.ok(ApiResponse.success(taskService.getMy(filter, page, size)));
+            @RequestParam(defaultValue = "20") int size,
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(taskService.getMy(filter, page, size, pipelineId)));
     }
 
     @GetMapping("/stats")
-    public ResponseEntity<ApiResponse<TaskStatsResponse>> getStats() {
-        return ResponseEntity.ok(ApiResponse.success(taskService.getStats()));
+    public ResponseEntity<ApiResponse<TaskStatsResponse>> getStats(
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(taskService.getStats(pipelineId)));
     }
 
     @GetMapping("/{id:\\d+}")
