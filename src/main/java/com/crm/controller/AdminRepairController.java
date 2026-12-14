@@ -3,6 +3,9 @@ package com.crm.controller;
 import com.crm.billing.LastPeriodRepairService;
 import com.crm.billing.ManualTransferDetectionService;
 import com.crm.billing.ManualTransferRepairService;
+import com.crm.billing.TransferCarryRepairService;
+import com.crm.dto.request.TransferCarryRepairRequest;
+import com.crm.dto.response.TransferCarryDtos;
 import com.crm.dto.request.ManualTransferRepairRequest;
 import com.crm.dto.response.ApiResponse;
 import com.crm.dto.response.ManualTransferDtos;
@@ -42,6 +45,7 @@ public class AdminRepairController {
     private final LastPeriodRepairService lastPeriodRepairService;
     private final ManualTransferDetectionService manualTransferDetectionService;
     private final ManualTransferRepairService manualTransferRepairService;
+    private final TransferCarryRepairService transferCarryRepairService;
 
     @PostMapping("/link-teacher-users")
     public ResponseEntity<ApiResponse<Map<String, Object>>> linkTeacherUsers() {
@@ -106,6 +110,31 @@ public class AdminRepairController {
         return ResponseEntity.ok(ApiResponse.success(
             dryRun ? "Ko'rib chiqish (hech narsa yozilmadi)" : "Qo'lda ko'chirishlar transfer'ga tenglandi",
             manualTransferRepairService.repair(request, dryRun)));
+    }
+
+    /**
+     * Guruhga ko'chirishda yangi yozilmaga o'tmagan joriy davr (V100) — dryRun hisobot: nomzod yozilmalar, manba davr,
+     * muzlatish / chiqish sanasi, kutilgan qaytarim, hozirgi va yangi balans. Aynan apply kodi ROLLBACK bilan; hech narsa
+     * yozilmaydi. SQL ko'rinishi — docs/ops/transfer-carried-periods.sql.
+     */
+    @GetMapping(value = "/transfer-carried-periods")
+    public ResponseEntity<ApiResponse<TransferCarryDtos.Report>> transferCarriedPeriods() {
+        return ResponseEntity.ok(ApiResponse.success("Ko'rib chiqish (hech narsa yozilmadi)",
+            transferCarryRepairService.repair(null, true)));
+    }
+
+    /**
+     * Ko'chirilgan davrni yozish va muzlatilgan yozilmaga qaytarimni tiklash. {@code dryRun} standart TRUE; {@code false}
+     * — har yozilma alohida tranzaksiyada. Body ixtiyoriy: {@code {studentGroupIds: [...]}}. Idempotent. Kassa va
+     * to'lovlarga tegmaydi.
+     */
+    @PostMapping(value = "/transfer-carried-periods")
+    public ResponseEntity<ApiResponse<TransferCarryDtos.Report>> repairTransferCarriedPeriods(
+            @RequestParam(name = "dryRun", defaultValue = "true") boolean dryRun,
+            @RequestBody(required = false) TransferCarryRepairRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(
+            dryRun ? "Ko'rib chiqish (hech narsa yozilmadi)" : "Ko'chirilgan davrlar tiklandi",
+            transferCarryRepairService.repair(request, dryRun)));
     }
 
     @PostMapping("/migrate-lead-statuses")

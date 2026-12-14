@@ -226,15 +226,16 @@ public class PlannedEndService {
                                                  AccrualCalculator.LastTerms terms,
                                                  AccrualCalculator.Proration proration) {
         LocalDate anchor = sg.getPaymentStartDate();
-        if (anchor == null || end.isBefore(anchor)) {
-            return null;
-        }
         BillingPeriod written = null;
         for (BillingPeriod p : periods) {
             if (p.getStatus() == BillingPeriodStatus.CHARGED && p.getMigrationRunId() == null
                     && !p.getPeriodStart().isAfter(end) && p.getPeriodEnd() != null && !p.getPeriodEnd().isBefore(end)) {
                 written = p;
             }
+        }
+        // Ko'chirilgan davr (V100) langardan oldin turadi — yozilgan davr topilsa langar tekshirilmaydi
+        if (written == null && (anchor == null || end.isBefore(anchor))) {
+            return null;
         }
         LocalDate start;
         LocalDate periodEnd;
@@ -271,6 +272,10 @@ public class PlannedEndService {
         BigDecimal current = written != null
             ? Money.nz(written.getAmount())
             : AccrualCalculator.charge(AccrualCalculator.State.of(sg), start, periodEnd, proration).amount();
+        if (written != null && written.carried() && due.amount().compareTo(current) > 0) {
+            due = new AccrualCalculator.DueCharge(due.periodStart(), due.periodEnd(), due.fee(), due.discountPercentage(),
+                current, due.proratedLessons(), due.lessonPrice(), due.manual());   // ko'chirilgan davr oshirilmaydi
+        }
         BigDecimal diff = due.amount().subtract(current);
         String action = written == null ? "PLANNED" : diff.signum() < 0 ? "REFUND" : diff.signum() > 0 ? "CHARGE" : "NONE";
         return new PlannedEndDtos.LastPeriod(written != null ? written.getId() : null, start, periodEnd, billedUntil,

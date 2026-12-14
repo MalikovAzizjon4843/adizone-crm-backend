@@ -61,6 +61,9 @@ public interface BalanceTransactionRepository extends JpaRepository<BalanceTrans
 
     List<BalanceTransaction> findByRelatedTxId(Long relatedTxId);
 
+    /** Ko'chirilgan davr ta'miri (V100): barcha TRANSFER_IN / TRANSFER_OUT yozuvlari. */
+    List<BalanceTransaction> findByTypeOrderByIdAsc(com.crm.entity.enums.BalanceTransactionType type);
+
     List<BalanceTransaction> findByStudentGroup_IdAndReferenceIdAndTypeIn(
         Long studentGroupId, Long referenceId, java.util.Collection<BalanceTransactionType> types);
 

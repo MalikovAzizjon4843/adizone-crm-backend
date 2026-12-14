@@ -32,6 +32,8 @@ public final class AuditAction {
     public static final String TRANSFER = "TRANSFER";
     /** Qo'lda ko'chirish (chiqarish + qo'shish) transfer natijasiga tenglandi. */
     public static final String REPAIR_MANUAL_TRANSFER = "REPAIR_MANUAL_TRANSFER";
+    /** Eski transferlarga ko'chirilgan davr yozildi (V100) va muzlatish qaytarimi tiklandi. */
+    public static final String REPAIR_TRANSFER_CARRY = "REPAIR_TRANSFER_CARRY";
 
     private AuditAction() {
     }

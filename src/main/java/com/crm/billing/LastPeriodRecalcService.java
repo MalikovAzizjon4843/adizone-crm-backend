@@ -42,6 +42,7 @@ public class LastPeriodRecalcService {
     private static final DateTimeFormatter FMT = DateTimeFormatter.ofPattern("dd.MM.yyyy");
 
     private final BillingPeriodRepository periodRepository;
+    private final com.crm.repository.BalanceTransactionRepository transactionRepository;
     private final LedgerService ledger;
     private final LessonProrationService prorationService;
 
@@ -80,9 +81,17 @@ public class LastPeriodRecalcService {
             if (!last && p.getProratedLessons() == null && !wasManual) {
                 continue;
             }
+            // Ko'chirilgan davr (V100): faqat tugash sanasi ichiga tushsa va faqat kamaytirish — uning summasi manba
+            // guruhda olingan, bu yerda qo'shimcha PERIOD_CHARGE yozilmaydi
+            if (p.carried() && !last) {
+                continue;
+            }
             AccrualCalculator.DueCharge expected = AccrualCalculator.periodCharge(p.getPeriodStart(), p.getPeriodEnd(),
                 p.getFee(), p.getDiscountPercentage(), endDate, proration, terms);
             BigDecimal old = Money.nz(p.getAmount());
+            if (p.carried() && expected.amount().compareTo(old) > 0) {
+                continue;
+            }
             if (Money.eq(old, expected.amount()) && Objects.equals(p.getProratedLessons(), expected.proratedLessons())
                     && wasManual == expected.manual()) {
                 continue;
@@ -103,20 +112,27 @@ public class LastPeriodRecalcService {
     @Transactional(propagation = Propagation.MANDATORY)
     public List<GroupEndDateDtos.Recalc> apply(StudentGroup sg) {
         LocalDate groupEnd = sg.getGroup() != null ? sg.getGroup().getEndDate() : null;
-        List<GroupEndDateDtos.Recalc> plan = plan(sg, groupEnd);
+        return apply(sg, plan(sg, groupEnd));
+    }
+
+    /** Berilgan rejani yozadi (ko'chirilgan davr ta'miri faqat o'z davri qatorini beradi). */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public List<GroupEndDateDtos.Recalc> apply(StudentGroup sg, List<GroupEndDateDtos.Recalc> plan) {
         for (GroupEndDateDtos.Recalc r : plan) {
             BillingPeriod p = periodRepository.findById(r.periodId()).orElseThrow();
             if (r.diff().signum() != 0) {
+                // Ko'chirilgan davr: qaytarim qarz bilan o'tgan TRANSFER_IN ga bog'lanadi, charge_tx_id bo'sh qoladi
+                Long related = p.carried() ? carriedRelatedTxId(p) : p.getChargeTxId();
                 BalanceTransaction tx = ledger.post(LedgerService.Entry.builder()
                     .enrollment(sg)
                     .type(r.diff().signum() > 0 ? BalanceTransactionType.PERIOD_CHARGE : BalanceTransactionType.PERIOD_REFUND)
                     .amount(r.diff().negate())
                     .effectiveDate(p.getPeriodStart())
                     .billingPeriodId(p.getId())
-                    .relatedTxId(p.getChargeTxId())
+                    .relatedTxId(related)
                     .note(note(r))
                     .build());
-                if (p.getChargeTxId() == null) {
+                if (p.getChargeTxId() == null && !p.carried()) {
                     p.setChargeTxId(tx.getId());
                 }
             }
@@ -129,6 +145,17 @@ public class LastPeriodRecalcService {
                 r.oldAmount().toPlainString(), r.newAmount().toPlainString(), r.newLessons());
         }
         return plan;
+    }
+
+    /** Qarz (manfiy) bilan o'tgan TRANSFER_IN — {@link EnrollmentLifecycleService#refundRelatedTxId} bilan bir qoida. */
+    private Long carriedRelatedTxId(BillingPeriod p) {
+        if (p.getCarriedTxId() == null) {
+            return null;
+        }
+        return transactionRepository.findById(p.getCarriedTxId())
+            .filter(t -> Money.nz(t.getAmount()).signum() < 0)
+            .map(BalanceTransaction::getId)
+            .orElse(null);
     }
 
     private static String note(GroupEndDateDtos.Recalc r) {

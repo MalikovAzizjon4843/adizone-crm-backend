@@ -435,10 +435,15 @@ class LifecycleTest extends AbstractBillingIT {
         StudentGroup to = transfer(a, groupB, "25.10.2026");
         accrual.accrueUpTo(to.getId(), d("25.10.2026"));
 
-        assertThat(periods(to.getId())).isEmpty();
+        // V100: joriy davr (15.10–14.11) yangi SG ga ko'chirilgan davr bo'lib o'tadi — charge yo'q, hisoblash qilmaydi
+        assertThat(periods(to.getId())).singleElement().satisfies(p -> {
+            assertThat(p.carried()).isTrue();
+            assertThat(p.getPeriodStart()).isEqualTo(d("15.10.2026"));
+            assertThat(p.getChargeTxId()).isNull();
+        });
         assertThat(to.getPaymentStartDate()).isEqualTo(d("15.11.2026"));
         accrueOn(new Ids(a.student(), groupB, to.getId()), "15.11.2026");
-        assertThat(periods(to.getId())).hasSize(1);
+        assertThat(periods(to.getId())).filteredOn(p -> !p.carried()).hasSize(1);
         assertThat(periods(a.sg())).hasSize(1);
     }
 

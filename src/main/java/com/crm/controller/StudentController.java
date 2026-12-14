@@ -130,6 +130,31 @@ public class StudentController {
             studentService.freezeStudent(id, request)));
     }
 
+    /**
+     * Muzlatish sanasini o'zgartirish — dry-run: davrlar bo'yicha eski / yangi qaytarim, balans va holat (hech narsa
+     * yozmaydi).
+     */
+    @PostMapping(value = "/{id:\\d+}/freeze-date/preview")
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public ResponseEntity<ApiResponse<FreezeDateDtos.Result>> previewFreezeDateChange(
+            @PathVariable(name = "id") Long id,
+            @RequestBody(required = false) com.crm.dto.request.FreezeDateChangeRequest request) {
+        return ResponseEntity.ok(ApiResponse.success(studentService.previewFreezeDateChange(id, request)));
+    }
+
+    /**
+     * Allaqachon muzlatilgan yozilmaning muzlatish sanasini o'zgartirish (izoh majburiy): qaytarim farqi qayta
+     * hisoblanadi (eski qaytarim REVERSAL, yangisi PERIOD_REFUND), audit.
+     */
+    @PatchMapping(value = "/{id:\\d+}/freeze-date")
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN')")
+    public ResponseEntity<ApiResponse<FreezeDateDtos.Result>> changeFreezeDate(
+            @PathVariable(name = "id") Long id,
+            @RequestBody com.crm.dto.request.FreezeDateChangeRequest request) {
+        return ResponseEntity.ok(ApiResponse.success("Muzlatish sanasi o'zgartirildi",
+            studentService.changeFreezeDate(id, request)));
+    }
+
     @PostMapping("/{id:\\d+}/unfreeze")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN')")
     public ResponseEntity<ApiResponse<StudentDetailResponse>> unfreezeStudent(

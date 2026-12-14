@@ -19,6 +19,9 @@ public interface StudentGroupRepository extends JpaRepository<StudentGroup, Long
 
     List<StudentGroup> findByStudentId(Long studentId);
 
+    /** Ko'chirilgan davr ta'miri (V100): "Boshqa guruhga o'tdi" bilan yopilgan yozilmalar. */
+    List<StudentGroup> findByExitReasonCode(com.crm.entity.enums.ExitReasonCode exitReasonCode);
+
     /**
      * Qo'lda ko'chirish aniqlashi (docs/ops/exit-readd-detect.sql): {@code [from, to]} oralig'ida TRANSFERRED sabab bilan
      * yopilgan (muzlatilmagan) yozilmalarning o'quvchilari.

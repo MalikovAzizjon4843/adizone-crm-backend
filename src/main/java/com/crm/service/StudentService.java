@@ -1398,7 +1398,7 @@ public class StudentService {
     @Transactional(readOnly = true)
     public FreezeStudentResponse previewFreeze(Long studentId, FreezeStudentRequest request) {
         FreezeStudentRequest r = request != null ? request : new FreezeStudentRequest();
-        return enrollmentLifecycleService.previewFreeze(studentId, r.getGroupId(), r.getFreezeDate());
+        return enrollmentLifecycleService.previewFreeze(studentId, r.getGroupId(), r.getFreezeDate(), r.getFrozenFrom());
     }
 
     /**
@@ -1413,9 +1413,60 @@ public class StudentService {
         FreezeStudentRequest r = request != null ? request : new FreezeStudentRequest();
         StudentStatus statusBefore = studentRepository.findById(studentId).map(Student::getStatus).orElse(null);
         FreezeStudentResponse result = enrollmentLifecycleService.freeze(studentId, r.getGroupId(), r.getFreezeDate(),
-            r.getReason(), r.getNote());
+            r.getFrozenFrom(), r.getReason(), r.getNote());
         enrollmentAudit.freeze(findById(studentId), statusBefore, result, r.getReason(), r.getNote());
         return result;
+    }
+
+    /** Muzlatish sanasini o'zgartirish — dry-run (hech narsa yozmaydi). */
+    @Transactional(readOnly = true)
+    public com.crm.dto.response.FreezeDateDtos.Result previewFreezeDateChange(Long studentId,
+            com.crm.dto.request.FreezeDateChangeRequest request) {
+        com.crm.dto.request.FreezeDateChangeRequest r = request != null ? request
+            : new com.crm.dto.request.FreezeDateChangeRequest();
+        return freezeDateResult(enrollmentLifecycleService.previewFreezeDateChange(studentId, r.getStudentGroupId(),
+            r.getGroupId(), r.getFrozenFrom()), false);
+    }
+
+    /**
+     * Allaqachon muzlatilgan yozilmaning muzlatish sanasi (SA/ADMIN, izoh majburiy): eski qaytarim REVERSAL bilan bekor
+     * qilinadi, yangi sana bilan PERIOD_REFUND yoziladi; audit — eski → yangi sana, qaytarim farqi, balans.
+     */
+    @Transactional
+    @Audited(action = AuditAction.UPDATE, entity = "Student",
+        summary = "'Muzlatish sanasi o''zgartirildi'",
+        entityId = "#studentId")
+    public com.crm.dto.response.FreezeDateDtos.Result changeFreezeDate(Long studentId,
+            com.crm.dto.request.FreezeDateChangeRequest request) {
+        com.crm.dto.request.FreezeDateChangeRequest r = request != null ? request
+            : new com.crm.dto.request.FreezeDateChangeRequest();
+        com.crm.billing.EnrollmentLifecycleService.FreezeDatePlan plan = enrollmentLifecycleService.changeFreezeDate(
+            studentId, r.getStudentGroupId(), r.getGroupId(), r.getFrozenFrom(), r.getNote());
+        com.crm.dto.response.FreezeDateDtos.Result result = freezeDateResult(plan, true);
+        enrollmentAudit.freezeDateChange(findById(studentId), result, r.getNote());
+        return result;
+    }
+
+    private static com.crm.dto.response.FreezeDateDtos.Result freezeDateResult(
+            com.crm.billing.EnrollmentLifecycleService.FreezeDatePlan plan, boolean applied) {
+        StudentGroup sg = plan.enrollment();
+        List<com.crm.dto.response.FreezeDateDtos.Line> lines = plan.lines().stream()
+            .map(l -> new com.crm.dto.response.FreezeDateDtos.Line(l.period().getId(), l.period().getPeriodStart(),
+                l.period().getPeriodEnd(), com.crm.billing.Money.normalize(com.crm.billing.Money.nz(l.period().getAmount())),
+                l.period().carried(), com.crm.billing.Money.normalize(l.oldRefund()),
+                com.crm.billing.Money.normalize(l.newRefund()),
+                com.crm.billing.Money.normalize(l.newRefund().subtract(l.oldRefund()))))
+            .toList();
+        BigDecimal diff = plan.newTotal().subtract(plan.oldTotal());
+        return new com.crm.dto.response.FreezeDateDtos.Result(applied,
+            sg.getStudent() != null ? sg.getStudent().getId() : null, sg.getId(),
+            sg.getGroup() != null ? sg.getGroup().getId() : null,
+            sg.getGroup() != null ? sg.getGroup().getGroupName() : null,
+            sg.getPaymentType() != null ? sg.getPaymentType().name() : null, plan.oldDate(), plan.newDate(), lines,
+            com.crm.billing.Money.normalize(plan.oldTotal()), com.crm.billing.Money.normalize(plan.newTotal()),
+            com.crm.billing.Money.normalize(diff), com.crm.billing.Money.normalize(plan.balanceBefore()),
+            com.crm.billing.Money.normalize(plan.after().balance()), com.crm.billing.Money.normalize(plan.after().debt()),
+            plan.after().status() != null ? plan.after().status().name() : null);
     }
 
     /**

@@ -10,6 +10,84 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-14): ko'chirilgan davr (V100), o'tgan sana bilan muzlatish, muzlatish sanasini o'zgartirish, ko'chirilgan davr ta'miri
+
+**Xato.** Guruhga ko'chirishda (transfer) joriy davr yangi SG ga yozilmasdi. Qarz `TRANSFER_IN` bo'lib o'tardi,
+langar esa davom ettirilardi (`continuedAnchor`), lekin yangi SG da `billing_periods` = 0 bo'lardi. Natijada:
+- muzlatish qaytarim yozmasdi (prod: SG 551 — 541 935, SG 483 — 186 667 yo'qolgan);
+- planned-end oxirgi davrni topmasdi (`NO_PERIOD`);
+- langarni davr ichiga surib, davrni ikkinchi marta hisoblash mumkin edi (`earliestAnchor` = MIN).
+
+**Ko'chirilgan davr (V100, `billing_periods.carried_from_period_id`, `carried_tx_id`).**
+- Transferda (va `REPAIR_MANUAL_TRANSFER` ning REANCHOR rejimida) manba SG ning ko'chirish kunidagi davri
+  (CHARGED / PARTIALLY_REFUNDED, qaytarilmagan qismi bor) yangi SG ga **yangi qator** bo'lib yoziladi.
+  Qatorda o'sha chegaralar, summa va `refunded_amount` bo'ladi; manba davrga havola va `TRANSFER_IN` ga havola yoziladi.
+- Ledger o'zgarmaydi: `charge_tx_id = NULL`, charge — mavjud `TRANSFER_IN`. Shuning uchun oylik, KPI, collections,
+  retention va qoplash hisobotlari (`charge_tx_id IS NOT NULL` filtri) ko'chirilgan qatorni ikki marta sanamaydi.
+- Ikki marta ko'chirilganda zanjir saqlanadi: C ning qatori → B ning ko'chirilgan qatori → A ning davri.
+- Qator yozilmaydigan holatlar:
+  - yangi SG da shu boshli davr bor (UNIQUE);
+  - yangi SG ning o'z (qaytarilmagan) davri shu kunlarni qoplaydi.
+- Ta'siri:
+  - **muzlatish** ko'chirilgan qatordan proporsional qaytaradi. `PERIOD_REFUND.related_tx_id` faqat `TRANSFER_IN`
+    manfiy (qarz) bo'lsa unga bog'lanadi, aks holda `NULL`;
+  - **planned-end** — yozilgan oxirgi davr ko'chirilgan qator bo'lishi mumkin; faqat qaytarim (qo'shimcha charge
+    yo'q);
+  - **langar** — davr ichiga surish `409 billing.anchor.overlap`;
+  - **guruhdan chiqish** — o'zgarmagan, qaytarim yo'q (§13 #3).
+
+**`POST /api/students/{id}/freeze` va `/freeze/preview`** — body'ga ixtiyoriy `frozenFrom` (LocalDate) qo'shildi.
+- Qaytarim shu sanadan hisoblanadi.
+- Faqat SUPER_ADMIN / ADMIN (`403 freeze.frozenFrom.forbidden`), `note` majburiy (`400 freeze.frozenFrom.noteRequired`).
+- Sana ≤ bugun, bugundan ko'pi bilan **31** kun oldin (`freeze.date.tooOld`), `join_date` dan oldin emas
+  (`freeze.date.beforeJoin`), oxirgi billable davomatdan oldin emas (`freeze.date.beforeAttendance`).
+- `freezeDate` ham berilsa, ikkalasi teng bo'lishi shart (`400 freeze.date.conflict`).
+- Eski `freezeDate` (30 kun, izohsiz) o'zgarmadi.
+
+**`POST /api/students/{id}/freeze-date/preview`, `PATCH /api/students/{id}/freeze-date`** (yangi; SUPER_ADMIN / ADMIN).
+- Body (`FreezeDateChangeRequest`): `{studentGroupId | groupId, frozenFrom, note}`.
+- Allaqachon muzlatilgan yozilmaning muzlatish sanasini o'zgartiradi: eski muzlatish qaytarimlari `REVERSAL` bilan
+  bekor qilinadi, yangi sanadan `PERIOD_REFUND` yoziladi. Davr holati va `frozen_from` / `exit_date` / `leave_date`
+  yangilanadi, tarix sababi `FREEZE_DATE_CHANGED`.
+- Javob (`FreezeDateDtos.Result`):
+  - `applied`, `oldFrozenFrom`, `newFrozenFrom`;
+  - `periods[]` — `{periodId, start, end, amount, carried, oldRefund, newRefund, diff}`;
+  - `oldRefundTotal`, `newRefundTotal`, `refundDiff`;
+  - `balanceBefore`, `balanceAfter`, `debtAfter`, `statusAfter`.
+- Preview = apply (hech narsa yozilmaydi).
+- Xatolar:
+  - `409 freeze.dateChange.notFrozen`;
+  - `400 freeze.dateChange.dateRequired`;
+  - `400 freeze.dateChange.same`;
+  - sana qoidalari `frozenFrom` bilan bir xil;
+  - `409 freeze.dateChange.unbilled` — sana kechroqqa surilsa va oraliqdagi kunlar hisoblanmagan bo'lsa.
+- Audit: `UPDATE Student`, `changes`: `frozenFrom`, `refundAmount`, izoh, balans, qarz.
+
+**`GET /api/admin/repair/transfer-carried-periods`** (dryRun) **va `POST ...?dryRun=true|false`** (SUPER_ADMIN; body
+ixtiyoriy `{studentGroupIds: [...]}`) — V100 dan oldingi yozilmalar ta'miri.
+- Qirralar:
+  - `LEDGER` — `TRANSFER_IN` → `TRANSFER_OUT`, manba TRANSFERRED bilan chiqqan;
+  - `LINK` — `enrollment_transfer_links`;
+  - `SIGNATURE` — bo'sh link: o'sha o'quvchi, ≤ 7 kun, langar = manba davr oxiri + 1.
+- Zanjir 5 qadamgacha kuzatiladi.
+- Har qatorda:
+  - manba SG / davr (`sourcePeriodId`, `periodStart`, `periodEnd`, `periodAmount`, `periodRefunded`, `chainDepth`);
+  - `TRANSFER_IN` (id, summa, sana);
+  - holat (`ACTIVE` / `FROZEN` / `CLOSED`), `frozenFrom`, `leaveDate`;
+  - `action`:
+    - `CARRY` — faqat qator yoziladi;
+    - `CARRY_FREEZE_REFUND` — muzlatilgan: `PERIOD_REFUND` `frozen_from` sanasida;
+    - `CARRY_RECALC` — faol, planned-end / guruh tugashi davr ichida;
+  - `expectedRefund`, `balanceBefore` / `balanceAfter`;
+  - `status` (`APPLIED` / `SKIPPED` / `FAILED`), `reasonCode`: `REPAIRED`, `NOT_AFFECTED`, `OWN_PERIOD_OVERLAP`,
+    `BILLING_HOLD`, `START_TAKEN`, `NO_TRANSFER`, `NOT_FOUND`;
+  - `carriedPeriodId`.
+- dryRun aynan apply kodi + ROLLBACK. Apply har yozilma uchun alohida tranzaksiyada va idempotent (qayta — `REPAIRED`).
+- Kassa / to'lovlarga tegilmaydi.
+- Audit: `REPAIR_TRANSFER_CARRY` (`applied`, `totalRefund`, yozilmalar ro'yxati).
+- Prod uchun faqat o'qiydigan SQL: `docs/ops/transfer-carried-periods.sql`. Ustunlar: raqam, ism, guruh, `TRANSFER_IN`,
+  langar, `frozen_from` / `leave_date`, kutilgan qaytarim, hozirgi / yangi balans, izoh.
+
 ## Yangilanishlar (2026-12-13, 4-qism): deyarli har bir API audit qilinadi — umumiy HTTP audit qatlami, `/api/audit` filtrlari, facets, eksport (V99)
 
 **Qamrov (diagnoz, o'zgarishdan oldin).** 577 endpoint, ulardan 277 tasi o'zgartiruvchi (POST/PUT/PATCH/DELETE).

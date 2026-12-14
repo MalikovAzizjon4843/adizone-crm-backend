@@ -121,8 +121,26 @@ public class BillingPeriod {
     @Column(name = "teacher_source", length = 20)
     private String teacherSource;
 
+    // ── Guruhga ko'chirishda o'tgan joriy davr (V100) ──
+    /**
+     * Manba davr: eski yozilmaning transfer kunini qamragan davri (zanjirda — oldingi ko'chirilgan davr). NULL — oddiy
+     * davr. Ko'chirilgan davrda {@code chargeTxId = null}: summa manba yozilmada PERIOD_CHARGE bilan olingan, bu yerda
+     * ledger yozuvi yo'q — payroll / KPI / yig'imlar uni sanamaydi, muzlatish va o'qishni tugatish esa joriy davr deb biladi.
+     */
+    @Column(name = "carried_from_period_id")
+    private Long carriedFromPeriodId;
+
+    /** Shu davr bilan yangi yozilmaga o'tgan TRANSFER_IN (qarz yoki ortiqcha to'lov); balans ko'chmagan bo'lsa NULL. */
+    @Column(name = "carried_tx_id")
+    private Long carriedTxId;
+
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
+
+    /** Guruhga ko'chirishda boshqa yozilmadan o'tgan davr (V100). */
+    public boolean carried() {
+        return carriedFromPeriodId != null;
+    }
 
     @PrePersist
     protected void onCreate() {

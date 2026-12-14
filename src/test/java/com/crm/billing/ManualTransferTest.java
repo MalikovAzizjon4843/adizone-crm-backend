@@ -364,7 +364,9 @@ class ManualTransferTest extends AbstractBillingIT {
         RepairResult applied = run(affected(), false);
         assertThat(applied.applied()).isEqualTo(1);
         RepairRow appliedRow = applied.rows().get(0);
-        assertThat(appliedRow.after()).isEqualTo(dryRow.after());
+        // ko'chirilgan davr qatori (V100) dryRun da ham yoziladi va orqaga qaytariladi — id lar farq qiladi
+        assertThat(appliedRow.after()).usingRecursiveComparison().ignoringFields("newPeriods.id")
+            .isEqualTo(dryRow.after());
         assertThat(appliedRow.before()).isEqualTo(dryRow.before());
         assertThat(appliedRow.credit()).isEqualByComparingTo(dryRow.credit());
 
@@ -372,7 +374,14 @@ class ManualTransferTest extends AbstractBillingIT {
         assertThat(n.getBalance()).isEqualByComparingTo("0");
         assertThat(n.getPaymentStartDate()).isEqualTo(d("25.12.2026"));
         assertThat(n.getDebtSince()).isNull();
-        assertThat(periods(c.newSg())).singleElement().satisfies(p -> {
+        // eski SG ning 25.11–24.12 davri yangi SG ga ko'chirilgan davr bo'lib o'tdi (charge yo'q, TRANSFER_IN bilan)
+        assertThat(periods(c.newSg())).filteredOn(BillingPeriod::carried).singleElement().satisfies(p -> {
+            assertThat(p.getPeriodStart()).isEqualTo(d("25.11.2026"));
+            assertThat(p.getStatus()).isEqualTo(BillingPeriodStatus.CHARGED);
+            assertThat(p.getChargeTxId()).isNull();
+            assertThat(p.getCarriedTxId()).isNull(); // eski SG balansi 0 — TRANSFER_IN yo'q
+        });
+        assertThat(periods(c.newSg())).filteredOn(p -> !p.carried()).singleElement().satisfies(p -> {
             assertThat(p.getStatus()).isEqualTo(BillingPeriodStatus.REFUNDED);
             assertThat(p.getRefundedAmount()).isEqualByComparingTo("700000");
         });
@@ -392,7 +401,7 @@ class ManualTransferTest extends AbstractBillingIT {
 
         // transfer davomi: keyingi davr eski davr tugagach
         accrue(c.newSg(), "25.12.2026");
-        assertThat(periods(c.newSg())).hasSize(2).last().satisfies(p -> {
+        assertThat(periods(c.newSg())).hasSize(3).last().satisfies(p -> {
             assertThat(p.getPeriodStart()).isEqualTo(d("25.12.2026"));
             assertThat(p.getStatus()).isEqualTo(BillingPeriodStatus.CHARGED);
         });
@@ -531,7 +540,8 @@ class ManualTransferTest extends AbstractBillingIT {
 
         RepairResult applied = run(pairs(sgB, sgC, sgA, sgB), false);
         assertThat(applied.applied()).isEqualTo(2);
-        assertThat(applied.rows().get(1).after()).isEqualTo(dry.rows().get(1).after());
+        assertThat(applied.rows().get(1).after()).usingRecursiveComparison().ignoringFields("newPeriods.id")
+            .isEqualTo(dry.rows().get(1).after());
         assertThat(sg(sgC).getBalance()).isEqualByComparingTo("0");
         assertThat(sg(sgC).getPaymentStartDate()).isEqualTo(d("25.12.2026"));
         assertThat(sg(sgB).getBalance()).isEqualByComparingTo("0");

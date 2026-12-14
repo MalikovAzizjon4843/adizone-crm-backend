@@ -65,6 +65,22 @@ public class EnrollmentAudit {
         status(statusBefore, student.getStatus());
     }
 
+    /** {@code PATCH /api/students/{id}/freeze-date}: muzlatish sanasi eski → yangi, qaytarim farqi, balans. */
+    public void freezeDateChange(Student student, com.crm.dto.response.FreezeDateDtos.Result r, String note) {
+        start(student, r.groupName());
+        AuditContext.summary("Muzlatish sanasi o'zgartirildi: " + nz(r.groupName()) + ", " + dmy(r.oldFrozenFrom())
+            + " → " + dmy(r.newFrozenFrom()));
+        info("studentGroupId", r.studentGroupId());
+        info("group", r.groupName());
+        AuditContext.change("frozenFrom", r.oldFrozenFrom(), r.newFrozenFrom());
+        AuditContext.change("refundAmount", r.oldRefundTotal(), r.newRefundTotal());
+        info("note", blankToNull(note));
+        balance(r.balanceBefore(), r.balanceAfter());
+        if (r.debtAfter() != null && r.debtAfter().signum() > 0) {
+            info("debt", r.debtAfter());
+        }
+    }
+
     /** Muzlatishdan chiqarishdan OLDIN: o'sha guruhdagi muzlatilgan yozilma (yo'q bo'lsa null — amal 400 beradi). */
     public FrozenState captureFrozen(Iterable<StudentGroup> enrollments, Long groupId) {
         StudentGroup frozen = null;
