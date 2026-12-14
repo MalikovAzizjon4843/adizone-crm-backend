@@ -31,6 +31,8 @@ public class LeadStageResponse {
     /** Shu bosqichda lidda kamida bitta ochiq vazifa majburiymi (faqat OPEN bosqichda amal qiladi). */
     private Boolean requiresTask;
     private Boolean isActive;
+    /** Kanban doskasida ustun sifatida ko'rinadimi (V103); false — faqat kanban/kanban-stats dan chiqadi. */
+    private Boolean showOnBoard;
     /** Direktor dashboardi voronka qadami (director-dashboard §1.1). */
     private com.crm.entity.enums.FunnelStep funnelStep;
     /** CONVERTED va REJECTED o'chirilmaydi — frontend tugmani shunga qarab yashiradi. */

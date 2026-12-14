@@ -33,11 +33,13 @@ public class UtmLinkController {
 
     /** {@code archived}: berilmasa — hammasi; {@code false} — faollar; {@code true} — arxiv. */
     @GetMapping
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','TARGETOLOG')")
     public ResponseEntity<ApiResponse<List<UtmDtos.UtmLinkResponse>>> list(
             @RequestParam(name = "archived", required = false) Boolean archived) {
         return ResponseEntity.ok(ApiResponse.success(service.list(archived)));
     }
 
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','TARGETOLOG')")
     @GetMapping(value = "/{id:\\d+}")
     public ResponseEntity<ApiResponse<UtmDtos.UtmLinkResponse>> get(@PathVariable(name = "id") Long id) {
         return ResponseEntity.ok(ApiResponse.success(service.get(id)));

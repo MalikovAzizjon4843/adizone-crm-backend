@@ -221,14 +221,21 @@ public class UtmLinkService {
     /** UTM li lidlar soni kalit bo'yicha — bitta GROUP BY (havolalar va lidlar soni kichik), bosqich bilan. */
     private Map<String, LeadCounts> leadCounts() {
         Map<String, LeadCounts> out = new HashMap<>();
+        // V103: TARGETOLOG — faqat sotuv voronkalari lidlari (HR soni 0, jami ham HR siz)
+        boolean targetolog = com.crm.security.TargetologAccess.isCurrentUser();
         for (Object[] r : em.createQuery("""
                 SELECT l.utmSource, l.utmMedium, l.utmCampaign, l.utmContent, l.utmTerm, l.status, COUNT(l) FROM Lead l
                 WHERE l.utmSource IS NOT NULL
                 GROUP BY l.utmSource, l.utmMedium, l.utmCampaign, l.utmContent, l.utmTerm, l.status
                 """, Object[].class).getResultList()) {
             long n = ((Number) r[6]).longValue();
-            String pipeline = leadStageService.pipeline(leadStageService.pipelineIdOf((String) r[5]))
-                .map(LeadStageService.PipelineView::code).orElse(null);
+            java.util.Optional<LeadStageService.PipelineView> view =
+                leadStageService.pipeline(leadStageService.pipelineIdOf((String) r[5]));
+            if (targetolog && view.isPresent()
+                && !view.get().visibleTo(com.crm.entity.enums.UserRole.TARGETOLOG)) {
+                continue;
+            }
+            String pipeline = view.map(LeadStageService.PipelineView::code).orElse(null);
             LeadCounts c = new LeadCounts(n, LeadPipeline.SALES.equals(pipeline) ? n : 0,
                 LeadPipeline.HR.equals(pipeline) ? n : 0);
             out.merge(key((String) r[0], (String) r[1], (String) r[2], (String) r[3], (String) r[4]),

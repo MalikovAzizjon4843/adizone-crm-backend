@@ -217,9 +217,9 @@ public class AuthService {
         refreshTokenRepository.revokeAllByUserId(user.getId());
     }
 
-    /** Tizimga kira oladigan rollar — {@link SecurityConfig#STAFF_ROLES}. */
+    /** Tizimga kira oladigan rollar — {@link SecurityConfig#LOGIN_ROLES} (xodimlar + TARGETOLOG, V103). */
     static boolean isStaffRole(UserRole role) {
-        return role != null && Arrays.asList(SecurityConfig.STAFF_ROLES).contains(role.name());
+        return role != null && Arrays.asList(SecurityConfig.LOGIN_ROLES).contains(role.name());
     }
 
     public UserResponse getCurrentUser(String username) {

@@ -10,6 +10,99 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-14, 4-qism): bosqichni doskadan yashirish (`show_on_board`) va TARGETOLOG roli — faqat o'qish (V103)
+
+**Migratsiya** `V103__stage_show_on_board_targetolog.sql` (V102 dan keyin, qo'lda, idempotent, ASCII):
+- `lead_stages.show_on_board BOOLEAN NOT NULL DEFAULT TRUE`. Mavjud bosqichlar — `TRUE`. Hibernate ustunni oldin
+  qo'shgan bo'lsa: NULL → TRUE, DEFAULT va NOT NULL qayta qo'yiladi;
+- TARGETOLOG — `UserRole` enumida (alohida rollar jadvali va seed ma'lumoti yo'q). Himoya sifatida rollarni sanaydigan
+  eski CHECK lar o'chiriladi: tarkibida `'SALES_HEAD'` bor, lekin `'TARGETOLOG'` yo'q bo'lganlari (masalan Hibernate
+  yaratgan `users_role_check`). Boshqa constraintlarga tegilmaydi. pgtest profili V103 ni ham bajaradi.
+
+### 1. Bosqichni doskadan yashirish
+
+| Metod | Yo'l | Rollar | Izoh |
+|---|---|---|---|
+| POST / PUT | `/api/lead-stages[/{id}]` | SA, ADMIN (avvalgidek) | Yangi `showOnBoard` (boolean). Yaratishda null — `true`, tahrirda null — o'zgarmaydi. **Tizim bosqichlarida ham** ishlaydi (CONVERTED_*, REJECTED, HR_*): faqat ko'rinish o'zgaradi, `kind`/`category` emas. Audit: `showOnBoard` o'zgarishi |
+| GET | `/api/lead-stages`, `/api/lead-pipelines` (`stages[]`) | (avvalgidek) | Javobda `showOnBoard` |
+| GET | `/api/leads/kanban-stats` | (avvalgidek) | Ustunlar — faqat `showOnBoard = true` bosqichlar. Yashirin bosqich lidlari `unassigned` hisobiga ham kirmaydi. Bu bosqich `stages` filtri bilan so'ralsa ham ustun chiqmaydi. Noma'lum (o'chirilgan) eski kod — avvalgidek o'z ustunida |
+| GET | `/api/leads`, `/{id}`, qidiruv, filtr (`stages`, `stageId`, `categories`), analitika, konversiya, bulk | (avvalgidek) | **O'zgarmaydi**: yashirin bosqichdagi lidlar shu yerlarda ko'rinadi. Lidni yashirin bosqichga o'tkazish (`PATCH /status`, `/convert`, `/bulk-status`) avvalgidek ishlaydi |
+
+Frontend kanban ustunlarini `kanban-stats.columns` dan yoki `lead-stages` dagi `showOnBoard = true` bo'yicha quradi.
+Lid kartasidagi bosqich tanlovi va filtrlarda **hamma** bosqich qoladi.
+
+### 2. TARGETOLOG roli (**TG**) — faqat o'qish
+
+Rol `UserRole.TARGETOLOG`. `GET /api/roles` dagi nomi — `role.TARGETOLOG`: "Targetolog" / "Таргетолог" /
+"Targetologist (ads specialist)". `/api/roles` nomlari endi `role.*` xabarlaridan, joriy tilda; o'zbekcha nomlar
+avvalgidek. Foydalanuvchilar sahifasidan yaratiladi: `POST /api/users` `role: TARGETOLOG` (SA, ADMIN).
+Login — `SecurityConfig.LOGIN_ROLES`. TG `STAFF_ROLES` da **ataylab yo'q**. Shu sababli "har qanday xodim" yo'llari
+(chat, WebSocket, qidiruv, e'lonlar, ta'til, fayl yuklash) unga yopiq.
+
+**Rad etish — standart.** TG nomidan kelgan har bir so'rov `SecurityConfig` da bitta qoidaga tushadi:
+`TargetologAccess.REQUESTS` → `TargetologAccess.ALLOWED`. Ro'yxatda bo'lsa — ruxsat, aks holda **403**. Qoida public
+yo'llardan keyin, boshqa qoidalardan oldin turadi. Boshqa rollarga ta'sir yo'q. Yangi endpoint TG ga avtomatik yopiq.
+Controllerlarning metod darajasidagi `@PreAuthorize` lari ham shu ro'yxat bilan bir xil (ikki qavatli himoya).
+
+**Diagnoz — lidlar, voronkalar, bosqichlar, sabablar, Meta, UTM, analitika bo'yicha barcha GET lar** (qatorlar
+V103 dan keyingi holat):
+
+| Endpoint | Joy | TG | Izoh |
+|---|---|---|---|
+| `GET /api/leads` | `controller/LeadController.java:108` | ✅ | `LeadScope`: sotuv voronkalari (`counts_in_sales`), mas'ulidan qat'i nazar; `assignees` filtri ishlaydi |
+| `GET /api/leads/export` | `LeadController.java:121` | ❌ 403 | Excel eksport |
+| `GET /api/leads/stats` | `LeadController.java:134` | ❌ 403 | `LeadScope` siz agregat (`pipelineId=all` da HR ham sanaladi) |
+| `GET /api/leads/stats/without-task` | `LeadController.java:146` | ❌ 403 | Vazifa nazorati — sotuv operatsiyasi |
+| `GET /api/leads/ad-options` | `LeadController.java:171` | ✅ | Meta reklama/kampaniya filtri, doira bo'yicha |
+| `GET /api/leads/utm-options` | `LeadController.java:181` | ✅ | `pipelineId=HR` — 404 |
+| `GET /api/leads/kanban-stats` | `LeadController.java:188` | ✅ | `pipelineId=HR` — 404 |
+| `GET /api/leads/operators` | `LeadController.java:194` | ✅ | Faqat filtr uchun (o'qish); TG ro'yxatda yo'q |
+| `GET /api/leads/{id}` | `LeadController.java:201` | ✅ | Asosiy ma'lumot, reklama (`meta*`) va UTM bloklari. HR lid — 404 |
+| `GET /api/leads/{id}/comments` | `LeadController.java:311` | ✅ | o'qish |
+| `GET /api/leads/{id}/tasks` | `LeadController.java:321` | ✅ | o'qish |
+| `GET /api/leads/{id}/timeline` | `LeadController.java:335` | ✅ | Lenta: TG uchun `CALL` hodisalari (qo'ng'iroq va yozuv) **yo'q** |
+| `GET /api/leads/{leadId}/notes` | `LeadController.java:359` | ✅ | o'qish |
+| `GET /api/leads/{id}/history` | `LeadController.java:383` | ✅ | bosqich tarixi |
+| `GET /api/leads/{id}/calls` | `calls/CallCrmController.java:76` | ❌ 403 | qo'ng'iroqlar |
+| `GET /api/leads/import/{importBatch}` | `controller/LeadImportController.java:50` | ❌ 403 | import |
+| `GET /api/leads/reject-reasons` | `controller/LeadRejectReasonController.java:41` | ✅ | Faqat sotuv voronkalari sabablari va voronkasizlar; `pipelineId=HR` — 404; `all=true` — 403 (avvalgidek) |
+| `GET /api/lead-pipelines` | `controller/LeadPipelineController.java:36` | ✅ | Faqat `counts_in_sales` voronkalar (HR yo'q) |
+| `GET /api/lead-stages` | `controller/LeadStageController.java:31` | ✅ | Faqat sotuv voronkalari bosqichlari; `pipelineId=HR` — 404 |
+| `GET /api/utm-links`, `/{id}` | `controller/UtmLinkController.java:35`, `:43` | ✅ | `leads` — faqat sotuv voronkalari lidlari, `leadsHr = 0` |
+| `GET /api/analytics/overview` | `controller/AnalyticsController.java:43` | ✅ | Faqat `leads` bloki; `finance`, `students`, `groups` — `null` |
+| `GET /api/analytics/sources` | `AnalyticsController.java:57` | ✅ | `revenue` — null (sozlama); `pipelineId=HR` — 404 |
+| `GET /api/analytics/leads-by-ad` | `AnalyticsController.java:78` | ✅ | `revenue` — null; `pipelineId=HR` — 404 |
+| `GET /api/analytics/leads-by-utm` | `AnalyticsController.java:91` | ✅ | `revenue` — null; `pipelineId=HR` — 404 |
+| `GET /api/analytics/student-flow[/students]`, `/students-by-source`, `/staff[/**]`, `/dashboard`, `/revenue`, `/students`, `/marketing-sources` | `AnalyticsController.java:102-206` | ❌ 403 | o'quvchi / xodim / moliya |
+| `GET /api/meta/**` (formalar, hodisalar, holat, obuna) | `controller/MetaAdminController.java:52-134` | ❌ 403 | Meta sozlamalari |
+| `GET /api/admin/meta/permissions` | `controller/MetaAttributionController.java:40` | ❌ 403 | SA |
+| `GET /api/tasks`, `/my`, `/stats`, `/{id}` | `controller/TaskController.java:43-78` | ❌ 403 | Vazifalar — faqat lid kartasi orqali (`/api/leads/{id}/tasks`) |
+| `GET /api/search` | `controller/SearchController.java:47` | ❌ 403 | Global qidiruvda o'quvchilar ham bor |
+
+Xizmat yo'llari (TG ga ochiq): `GET /api/auth/me`, `GET /api/enums/**`, `GET /api/notifications/me`,
+`/me/unread-count` (har doim bo'sh). O'z hisobi: `/api/users/me` (GET/PUT), `/me/avatar`, `/me/password`,
+`/me/onboarding/**`, `PUT /api/auth/change-password`. Bu yozuvlar lid ma'lumotiga tegmaydi.
+
+**Taqiqlangan (403)**: barcha o'zgartiruvchi so'rovlar — lid (yaratish, bosqich, summa, konvert, o'chirish), mas'ul
+(`/assign`, `/bulk-assign`), bulk (`/bulk-status`, `/bulk-delete`), izoh / eslatma, vazifa, bosqich / voronka /
+sabab / UTM havola CRUD, import. Shuningdek: eksport, `/api/calls/**` (yozuvlar, `recordings/stream` ham),
+o'quvchilar, to'lovlar, kassa, oylik, moliya, sozlamalar (`/api/settings/**`), audit, chat, foydalanuvchilar, dashboard.
+
+**Ma'lumot qoidalari**
+- `LeadScope` (`LeadAccessService.currentScope`): `all().hiding(...)`. Yashiriladi — TG ga ko'rinmaydigan voronkalar.
+  `PipelineView.visibleTo(TARGETOLOG)` = `counts_in_sales`, `visible_roles` dan qat'i nazar (Vakansiya yo'q).
+- `app.roles.targetolog.show-phone` (`APP_ROLES_TARGETOLOG_SHOW_PHONE`, standart `true`). `false` bo'lsa
+  `LeadResponse.phone` / `parentPhone`, lenta `CREATED.payload.phone` va lenta `FIELD_CHANGED` telefon qiymatlari null.
+- `app.roles.targetolog.show-revenue` (`APP_ROLES_TARGETOLOG_SHOW_REVENUE`, standart `false`). `/sources`,
+  `/leads-by-ad`, `/leads-by-utm` dagi `revenue` (qatorlar va `total`) — null.
+- Bildirishnomalar (`NotificationService.store` / `staffRecipients`): TG ga hech narsa yozilmaydi. Bu qo'ng'iroqcha,
+  STOMP va xodim Telegram botiga tegishli: yangi lid, vazifa, e'lon ("hamma xodim" ham), rol bo'yicha ham, id bo'yicha
+  ham. WebSocket handshake TG ni rad etadi (`STAFF_ROLES`).
+- Mas'ul: `LeadAccessService.canBeOperator` — TG yo'q. `/api/leads/operators` da chiqmaydi, `/assign` → 400.
+  Vazifa mas'uli, standart mas'ul va import ham shu qoida bilan.
+
+**Testlar**: `security/LeadStageShowOnBoardTest` (3), `security/TargetologAccessTest` (8).
+
 ## Yangilanishlar (2026-12-14, 3-qism): HR rad etish sabablari, vazifalar voronka filtri, ko'chirilgan davr belgisi, UTM havola lidlari voronka bo'yicha, ilova sabablari voronka bo'yicha (V102)
 
 **Migratsiya** `V102__hr_reject_reasons.sql` (V101 dan keyin, qo'lda, idempotent, ASCII; oldin
@@ -1397,6 +1490,7 @@ qaytarilganlarga tegmaydi), **V77** (`billing_held_applications`, UNIQUE `idempo
 | **A** | ADMIN |
 | **SH** | SALES_HEAD (sotuv bo'limi rahbari) — effektiv ruxsatlari: [§0.2a](#02a-sales_head-sh-effektiv-ruxsatlari) |
 | **SM** | SALES_MANAGER |
+| **TG** | TARGETOLOG (V103) — faqat o'qish; ruxsatlari: "Yangilanishlar (2026-12-14, 4-qism)" bo'limi, `security/TargetologAccess.java` |
 | **T** | TEACHER |
 | **ACC** | ACCOUNTANT |
 | **ST** | STUDENT |

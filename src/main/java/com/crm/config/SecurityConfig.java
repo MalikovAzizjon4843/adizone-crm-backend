@@ -1,6 +1,7 @@
 package com.crm.config;
 
 import com.crm.security.CustomUserDetailsService;
+import com.crm.security.TargetologAccess;
 import com.crm.audit.HttpAuditFilter;
 import com.crm.security.jwt.JwtAuthenticationFilter;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -77,6 +78,14 @@ public class SecurityConfig {
         {"SUPER_ADMIN", "ADMIN", "SALES_HEAD", "SALES_MANAGER", "ACCOUNTANT", "TEACHER"};
 
     /**
+     * Tizimga kira oladigan rollar: {@link #STAFF_ROLES} + TARGETOLOG (V103). TARGETOLOG {@link #STAFF_ROLES} da
+     * ataylab yo'q — "har qanday xodim" yo'llari (chat, qidiruv, e'lonlar, WebSocket) unga ochilib qolmasin; uning
+     * ruxsatlari faqat {@link TargetologAccess#ALLOWED} da.
+     */
+    public static final String[] LOGIN_ROLES =
+        {"SUPER_ADMIN", "ADMIN", "SALES_HEAD", "SALES_MANAGER", "ACCOUNTANT", "TEACHER", TargetologAccess.ROLE};
+
+    /**
      * To'lovni tahrirlash / bekor qilish (2026-10-05) — faqat SUPER_ADMIN; boshqalarga 403
      * {@code payment.edit.superAdminOnly}. Servislar ham tekshiradi. To'langan imtihon yozilishini bekor qilish
      * ({@code POST /api/exams/{id}/registrations/{regId}/cancel}) — URL bo'yicha ajratib bo'lmaydi, faqat servisda.
@@ -145,6 +154,11 @@ public class SecurityConfig {
                 // emas, JwtHandshakeInterceptor'da (?token=...) tekshiriladi va
                 // tokensiz ulanish 403 bilan rad etiladi.
                 .requestMatchers("/ws", "/ws/**").permitAll()
+                // ── TARGETOLOG (V103) — faqat o'qish, rad etish standart. TARGETOLOG nomidan kelgan HAR QANDAY
+                // so'rov shu yerda hal bo'ladi: TargetologAccess.ALLOWED da bo'lsa ruxsat, aks holda 403
+                // (eksport, yozuv, qo'ng'iroq yozuvlari, o'quvchilar, to'lov, kassa, oylik, sozlamalar, audit, chat).
+                // Boshqa rollar bu qoidaga tushmaydi. Ochiq public yo'llardan KEYIN (login/refresh/logout ishlasin).
+                .requestMatchers(TargetologAccess.REQUESTS).access(TargetologAccess.authorization())
                 // ── Teacher-accessible reads (before broader / catch-alls) ──
                 .requestMatchers(HttpMethod.GET, "/api/timetable/grid")
                     .hasAnyRole("SUPER_ADMIN", "ADMIN", "TEACHER")

@@ -131,6 +131,11 @@ public class AnalyticsOverviewService {
             Ratios.percent(cur.converted.longValue(), cur.leads.longValue()),
             Ratios.percent(prev.converted.longValue(), prev.leads.longValue()),
             cur.bySource);
+        // V103: TARGETOLOG — faqat lidlar bloki: o'quvchilar va guruhlar (o'quvchi ma'lumoti) — null, moliya — yuqorida null
+        if (com.crm.security.TargetologAccess.isCurrentUser()) {
+            return new Overview(new PeriodInfo(r.from(), r.to(), r.groupBy(), prevFrom, prevTo, buckets),
+                null, null, leads, null);
+        }
         return new Overview(new PeriodInfo(r.from(), r.to(), r.groupBy(), prevFrom, prevTo, buckets),
             finance, students, leads, groups(r.to()));
     }

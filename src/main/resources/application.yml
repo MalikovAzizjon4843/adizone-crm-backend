@@ -85,6 +85,12 @@ app:
   # Lidlar ko'rinishi (LeadScope): SALES_MANAGER faqat o'ziga biriktirilganlarni ko'radi; true — biriktirilmaganlarni ham.
   leads:
     sales-see-unassigned: ${APP_LEADS_SALES_SEE_UNASSIGNED:false}
+  # TARGETOLOG (V103) - faqat o'qish roli: lid telefoni ko'rinadimi (standart true), analitikada tushum (revenue)
+  # ko'rinadimi (standart false - maydonlar null). Ruxsatlar - com.crm.security.TargetologAccess.
+  roles:
+    targetolog:
+      show-phone: ${APP_ROLES_TARGETOLOG_SHOW_PHONE:true}
+      show-revenue: ${APP_ROLES_TARGETOLOG_SHOW_REVENUE:false}
   tasks:
     reminder:
       # Vazifa muddati eslatmasi (TaskDeadlineReminderJob, docs/design/notifications.md §4): qo'ng'iroqcha

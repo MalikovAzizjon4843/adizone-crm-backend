@@ -39,6 +39,7 @@ public class AnalyticsController {
     private final StudentFlowService studentFlowService;
 
     /** Umumiy ko'rinish: moliya, o'quvchilar, lidlar, guruhlar + oldingi teng davr va vaqt qatorlari. */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','TARGETOLOG')")
     @GetMapping("/overview")
     public ResponseEntity<ApiResponse<AnalyticsDtos.Overview>> overview(
             @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -52,6 +53,7 @@ public class AnalyticsController {
      * ({@code META_FORM}) bo'yicha — lidlar, tashrif, konvertatsiya, birinchi to'lov, tushum, konversiya %.
      * "Noma'lum" — alohida qator. Sana chegaralari Asia/Tashkent; importlar {@code includeImported=true} bilan.
      */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','TARGETOLOG')")
     @GetMapping("/sources")
     public ResponseEntity<ApiResponse<AnalyticsDtos.SourceReport>> sources(
             @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -72,6 +74,7 @@ public class AnalyticsController {
      * Meta reklamalari bo'yicha (V98): davrda yaratilgan Meta lidlari reklama ({@code ad_id}) bo'yicha — lidlar,
      * o'quvchiga aylanganlar, to'laganlar, tushum, konversiya %. {@code NONE} — reklamasiz (organik / ID yo'q).
      */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','TARGETOLOG')")
     @GetMapping(value = "/leads-by-ad")
     public ResponseEntity<ApiResponse<com.crm.dto.response.MetaAdDtos.AdReport>> leadsByAd(
             @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
@@ -86,7 +89,7 @@ public class AnalyticsController {
      * SA, ADMIN, SALES_HEAD (SecurityConfig).
      */
     @GetMapping(value = "/leads-by-utm")
-    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD')")
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','TARGETOLOG')")
     public ResponseEntity<ApiResponse<com.crm.dto.response.UtmDtos.UtmReport>> leadsByUtm(
             @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,

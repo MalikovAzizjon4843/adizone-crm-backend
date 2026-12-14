@@ -90,7 +90,8 @@ public class LeadPipelineService {
                 stages.add(LeadPipelineResponse.Stage.builder()
                     .id(st.getId()).code(st.getCode()).name(leadStageService.label(st.getCode()))
                     .color(st.getColor()).sortOrder(st.getSortOrder()).kind(st.getKind()).category(st.getCategory())
-                    .isActive(st.getIsActive()).requiresTask(st.getRequiresTask()).leads(n).build());
+                    .isActive(st.getIsActive()).requiresTask(st.getRequiresTask())
+                    .showOnBoard(!Boolean.FALSE.equals(st.getShowOnBoard())).leads(n).build());
             }
             // Default voronka: bosqichi o'chirilgan eski kodlar ham shu yerda sanaladi (ro'yxat filtri bilan bir xil)
             if (Objects.equals(p.id(), def)) {

@@ -214,6 +214,7 @@ public class NotificationService {
         Set<Long> active = new LinkedHashSet<>();
         userRepository.findAllById(ids).stream()
             .filter(u -> Boolean.TRUE.equals(u.getIsActive()))
+            .filter(u -> receivesNotifications(u.getRole()))
             .forEach(u -> active.add(u.getId()));
         ids.retainAll(active);
         return ids;
@@ -269,6 +270,15 @@ public class NotificationService {
         }
     }
 
+    /**
+     * V103: TARGETOLOG (faqat o'qish roli) hech qanday bildirishnoma olmaydi — qo'ng'iroqcha, STOMP push, xodim
+     * Telegram boti (yangi lid, vazifa, e'lon va h.k.). Rol bo'yicha ham ({@code toRoles}, e'lon "hamma xodim"),
+     * aniq id bo'yicha ham — shu yagona joyda.
+     */
+    static boolean receivesNotifications(UserRole role) {
+        return role != UserRole.TARGETOLOG;
+    }
+
     // ── Yozish (commit'dan keyin, alohida tranzaksiya) ───────────────────
 
     @Transactional(propagation = Propagation.REQUIRES_NEW)
@@ -284,7 +294,7 @@ public class NotificationService {
         LocalDateTime now = LocalDateTime.now(billingClock);
         List<Delivered> out = new ArrayList<>();
         for (User user : userRepository.findAllById(ids)) {
-            if (!Boolean.TRUE.equals(user.getIsActive())) {
+            if (!Boolean.TRUE.equals(user.getIsActive()) || !receivesNotifications(user.getRole())) {
                 continue;
             }
             if (event.dedupeKey() != null && repository.existsByUserIdAndDedupeKey(user.getId(), event.dedupeKey())) {

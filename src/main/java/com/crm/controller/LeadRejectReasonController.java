@@ -37,6 +37,7 @@ public class LeadRejectReasonController {
 
     private final LeadRejectReasonService service;
 
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping
     public ResponseEntity<ApiResponse<List<LeadRejectReasonResponse>>> list(
             @RequestParam(name = "all", required = false, defaultValue = "false") boolean all,

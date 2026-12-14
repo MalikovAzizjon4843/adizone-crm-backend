@@ -116,6 +116,17 @@ public class LeadStage extends BaseEntity {
     private Boolean isActive = true;
 
     /**
+     * Kanban doskasida ustun sifatida ko'rinadimi (V103). {@code false} — bosqich faqat kanban va
+     * {@code /api/leads/kanban-stats} ustunlaridan chiqadi: ro'yxat, qidiruv, filtr, lid kartasi, analitika,
+     * konversiya va bulk o'zgarmaydi, lidni shu bosqichga o'tkazish ham avvalgidek ishlaydi. Tizim bosqichlarida
+     * ham (CONVERTED_*, REJECTED, HR_*) o'zgartiriladi — kind/category ga ta'sir qilmaydi.
+     */
+    @Column(name = "show_on_board", nullable = false)
+    @ColumnDefault(value = "true")
+    @Builder.Default
+    private Boolean showOnBoard = true;
+
+    /**
      * Voronka (V101, {@code lead_pipelines.id}). Bazada NOT NULL (migratsiya); JPA darajasida nullable — kesh
      * NULL ni default voronka deb o'qiydi. Kod global unikal qoladi: lidning voronkasi shu ustundan aniqlanadi.
      */
@@ -135,6 +146,9 @@ public class LeadStage extends BaseEntity {
         }
         if (isActive == null) {
             isActive = true;
+        }
+        if (showOnBoard == null) {
+            showOnBoard = true;
         }
         if (requiresTask == null) {
             requiresTask = false;

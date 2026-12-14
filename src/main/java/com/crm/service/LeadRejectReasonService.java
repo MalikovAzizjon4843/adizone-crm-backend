@@ -54,10 +54,17 @@ public class LeadRejectReasonService {
                 throw CodedException.forbidden("leadRejectReason.allForbidden");
             }
         }
+        // V103: TARGETOLOG — faqat sotuv voronkalari sabablari (Vakansiya/HR — yo'q); HR so'ralsa — 404
+        boolean targetolog = com.crm.security.TargetologAccess.isCurrentUser();
+        if (targetolog && pipelineId != null) {
+            leadAccessService.requireVisiblePipeline(pipelineId);
+        }
         List<LeadRejectReason> rows = all
             ? repository.findAllByOrderBySortOrderAscIdAsc()
             : repository.findByIsActiveTrueOrderBySortOrderAscIdAsc();
         return rows.stream()
+            .filter(r -> !targetolog || r.getPipelineId() == null
+                || leadStageService.pipeline(r.getPipelineId()).map(p -> p.visibleTo(UserRole.TARGETOLOG)).orElse(false))
             .filter(r -> pipelineId == null || r.getPipelineId() == null || pipelineId.equals(r.getPipelineId()))
             .map(LeadRejectReasonService::toResponse).toList();
     }

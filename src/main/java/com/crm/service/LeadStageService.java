@@ -77,7 +77,7 @@ public class LeadStageService {
                             StageKind kind, boolean active, int sortOrder,
                             boolean requiresAmount, boolean requiresTask,
                             com.crm.entity.enums.FunnelStep funnelStep, StageCategory category,
-                            Long pipelineId) {
+                            Long pipelineId, boolean showOnBoard) {
     }
 
     /** Bosqichlar ({@code code → snapshot}, voronka tartibida) va voronkalar ({@code id → view}) bitta suratda. */
@@ -86,12 +86,16 @@ public class LeadStageService {
 
     /**
      * Voronka (V101) — keshdagi ko'rinishi. {@code visibleRoles} bo'sh bo'lmaydi (bo'sh qator — standart sotuv
-     * rollari); SUPER_ADMIN har doim ko'radi ({@link #visibleTo}).
+     * rollari); SUPER_ADMIN har doim ko'radi ({@link #visibleTo}). TARGETOLOG (V103) — {@code visible_roles} dan
+     * qat'i nazar faqat sotuv voronkalari ({@code counts_in_sales}); Vakansiya (HR) — yo'q.
      */
     public record PipelineView(Long id, String code, String nameUz, String nameRu, String nameEn, int sortOrder,
                                boolean isDefault, boolean active, boolean countsInSales, Set<UserRole> visibleRoles) {
 
         public boolean visibleTo(UserRole role) {
+            if (role == UserRole.TARGETOLOG) {
+                return countsInSales;
+            }
             return role == UserRole.SUPER_ADMIN || (role != null && visibleRoles.contains(role));
         }
 
@@ -109,12 +113,21 @@ public class LeadStageService {
         return getAll(null);
     }
 
-    /** {@code pipelineId} berilsa — faqat shu voronka bosqichlari (noma'lum id — 400 {@code leadPipeline.notFound}). */
+    /**
+     * {@code pipelineId} berilsa — faqat shu voronka bosqichlari (noma'lum id — 400 {@code leadPipeline.notFound}).
+     * TARGETOLOG (V103) — faqat sotuv voronkalari bosqichlari; ko'rinmaydigan voronka so'ralsa — 404.
+     */
     @Transactional(readOnly = true)
     public List<LeadStageResponse> getAll(Long pipelineId) {
         Long only = pipelineId != null ? requirePipeline(pipelineId).id() : null;
         Long def = defaultPipelineId();
+        boolean targetolog = com.crm.security.TargetologAccess.isCurrentUser();
+        if (targetolog && only != null && !requirePipeline(only).visibleTo(UserRole.TARGETOLOG)) {
+            throw CodedException.notFound("leadPipeline.notFound", pipelineId);
+        }
         return leadStageRepository.findAllByOrderBySortOrderAscIdAsc().stream()
+            .filter(st -> !targetolog || pipeline(st.getPipelineId() != null ? st.getPipelineId() : def)
+                .map(p -> p.visibleTo(UserRole.TARGETOLOG)).orElse(true))
             .filter(st -> only == null || only.equals(st.getPipelineId() != null ? st.getPipelineId() : def))
             .map(this::toResponse)
             .collect(Collectors.toList());
@@ -145,6 +158,7 @@ public class LeadStageService {
             .requiresAmount(Boolean.TRUE.equals(request.getRequiresAmount()))
             .requiresTask(Boolean.TRUE.equals(request.getRequiresTask()))
             .isActive(request.getIsActive() == null || request.getIsActive())
+            .showOnBoard(request.getShowOnBoard() == null || request.getShowOnBoard())
             .funnelStep(request.getFunnelStep() != null
                 ? request.getFunnelStep() : com.crm.entity.enums.FunnelStep.NONE)
             .category(requireCategory(StageKind.OPEN, request.getCategory()))
@@ -160,6 +174,7 @@ public class LeadStageService {
         AuditContext.change("requiresAmount", null, saved.getRequiresAmount());
         AuditContext.change("requiresTask", null, saved.getRequiresTask());
         AuditContext.change("isActive", null, saved.getIsActive());
+        AuditContext.change("showOnBoard", null, saved.getShowOnBoard());
         AuditContext.change("pipelineId", null, saved.getPipelineId());
         invalidateCache();
         return toResponse(saved);
@@ -202,6 +217,11 @@ public class LeadStageService {
         }
         if (request.getIsActive() != null) {
             stage.setIsActive(request.getIsActive());
+        }
+        // V103: faqat doskadagi ko'rinish — tizim bosqichlarida ham (kind/category ga tegmaydi)
+        if (request.getShowOnBoard() != null) {
+            AuditContext.change("showOnBoard", stage.getShowOnBoard(), request.getShowOnBoard());
+            stage.setShowOnBoard(request.getShowOnBoard());
         }
         if (request.getFunnelStep() != null) {
             AuditContext.change("funnelStep", stage.getFunnelStep(), request.getFunnelStep());
@@ -469,6 +489,15 @@ public class LeadStageService {
             .collect(Collectors.toSet());
     }
 
+    /**
+     * Bosqich kanban doskasida ustun sifatida ko'rinadimi (V103, {@code show_on_board}). Noma'lum (o'chirilgan / eski)
+     * kod — true: kanban bunday lidlarni avvalgidek o'z ustunida ko'rsatadi, yo'qolib ketmasin.
+     */
+    public boolean showsOnBoard(String code) {
+        Snapshot stage = cache().get(normalize(code));
+        return stage == null || stage.showOnBoard();
+    }
+
     public boolean isRejected(String code) {
         Snapshot stage = cache().get(normalize(code));
         return stage != null && stage.kind() == StageKind.REJECTED;
@@ -731,7 +760,8 @@ public class LeadStageService {
                 Boolean.TRUE.equals(stage.getRequiresTask()),
                 stage.getFunnelStep() != null ? stage.getFunnelStep() : com.crm.entity.enums.FunnelStep.NONE,
                 stage.getCategory() != null ? stage.getCategory() : StageCategory.defaultFor(stage.getKind()),
-                stage.getPipelineId() != null ? stage.getPipelineId() : defaultId));
+                stage.getPipelineId() != null ? stage.getPipelineId() : defaultId,
+                !Boolean.FALSE.equals(stage.getShowOnBoard())));
         }
         log.debug("lead_stages keshi yuklandi: {} ta bosqich, {} ta voronka", loaded.size(), pipelines.size());
         return new State(loaded, pipelines, defaultId);
@@ -854,6 +884,7 @@ public class LeadStageService {
             .requiresAmount(stage.getRequiresAmount())
             .requiresTask(stage.getRequiresTask())
             .isActive(stage.getIsActive())
+            .showOnBoard(!Boolean.FALSE.equals(stage.getShowOnBoard()))
             .funnelStep(stage.getFunnelStep())
             .deletable(!stage.getKind().isFinal())
             .pipelineId(stage.getPipelineId() != null ? stage.getPipelineId() : defaultPipelineId())

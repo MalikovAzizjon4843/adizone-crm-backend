@@ -49,6 +49,12 @@ public class LeadStageRequest {
     private Boolean isActive;
 
     /**
+     * Kanban doskasida ko'rinadimi (V103). Yaratishda null — {@code true}; tahrirda null — o'zgarmaydi. Tizim
+     * bosqichlarida ham (CONVERTED_*, REJECTED, HR_*) o'zgartiriladi — faqat ko'rinish, kind/category emas.
+     */
+    private Boolean showOnBoard;
+
+    /**
      * Toifa (V95): ACTIVE | WON | OTHER (LOST faqat rad etish bosqichida — u o'zgarmaydi). Null — yaratishda ACTIVE,
      * tahrirda o'zgarmaydi. CONVERTED/REJECTED bosqichida boshqa qiymat — 400 {@code leadStage.category.invalid}.
      */

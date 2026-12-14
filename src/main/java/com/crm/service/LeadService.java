@@ -126,6 +126,8 @@ public class LeadService {
     private final NotificationService notificationService;
     private final LeadRejectReasonService leadRejectReasonService;
     private final LeadFilterSpecBuilder leadFilterSpecBuilder;
+    /** V103: TARGETOLOG uchun telefon ko'rinishi ({@code app.roles.targetolog.show-phone}). */
+    private final TargetologPolicy targetologPolicy;
 
     @Transactional
     @Audited(action = AuditAction.CREATE, entity = "Lead",
@@ -1063,6 +1065,9 @@ public class LeadService {
         java.util.Optional<Long> pipeline = leadFilterSpecBuilder.pipelineOf(f);
         java.util.function.Predicate<String> inPipeline = code -> pipeline.isEmpty()
             || pipeline.get().equals(leadStageService.pipelineIdOf(code));
+        // V103: doskadan yashirilgan bosqich (show_on_board = false) — ustun ham, uning lidlari ham (unassigned
+        // hisobida ham) kanbanga kirmaydi. Ro'yxat / filtr / karta — o'zgarmaydi (GET /api/leads).
+        java.util.function.Predicate<String> onBoard = leadStageService::showsOnBoard;
 
         List<Object[]> rows;
         if (isUnfiltered(f) && !scope.isRestricted() && !scope.hidesPipelines()) {
@@ -1073,12 +1078,14 @@ public class LeadService {
         } else {
             rows = countKanbanGrouped(spec);
         }
+        rows = rows.stream().filter(row -> row[0] == null || onBoard.test(row[0].toString())).toList();
 
         // Bosqichlar tartibi lead_stages dan — bo'sh ustun ham qaytadi (cheklov bo'lsa — faqat cheklovdagilar).
         Map<String, Long> counts = new LinkedHashMap<>();
         Map<String, BigDecimal> amounts = new LinkedHashMap<>();
         leadStageService.orderedCodes().stream()
             .filter(inPipeline)
+            .filter(onBoard)
             .filter(code -> scope.permitsStatus(code))
             .filter(code -> onlyStages.isEmpty() || onlyStages.get().contains(code))
             .forEach(code -> {
@@ -1576,8 +1583,8 @@ public class LeadService {
                 .id(lead.getId())
                 .uuid(lead.getUuid())
                 .fullName(lead.getFullName())
-                .phone(lead.getPhone())
-                .parentPhone(lead.getParentPhone())
+                .phone(targetologPolicy.phone(lead.getPhone()))
+                .parentPhone(targetologPolicy.phone(lead.getParentPhone()))
                 .address(lead.getAddress())
                 .course(lead.getCourse())
                 .format(lead.getFormat())

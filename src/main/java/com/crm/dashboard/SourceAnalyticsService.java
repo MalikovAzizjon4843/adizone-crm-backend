@@ -14,7 +14,9 @@ import com.crm.entity.MetaLeadForm;
 import com.crm.entity.Student;
 import com.crm.entity.enums.PaymentStatus;
 import com.crm.exception.CodedException;
+import com.crm.entity.enums.UserRole;
 import com.crm.service.LeadStageService;
+import com.crm.service.TargetologPolicy;
 import com.crm.util.SourceCatalog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -57,10 +59,38 @@ public class SourceAnalyticsService {
     private final Messages messages;
     private final Clock billingClock;
     private final LeadStageService leadStageService;
+    /** V103: TARGETOLOG — tushum ({@code app.roles.targetolog.show-revenue}) va voronka ko'rinishi. */
+    private final TargetologPolicy targetologPolicy;
 
     /** Ixtiyoriy {@code pipelineId} (id yoki kod): bo'sh — sotuv voronkalari ({@code counts_in_sales}); aks holda shu voronka. */
     private Long pipelineOf(String raw) {
-        return raw == null || raw.isBlank() ? null : leadStageService.requirePipeline(raw.trim()).id();
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        LeadStageService.PipelineView p = leadStageService.requirePipeline(raw.trim());
+        // V103: TARGETOLOG — faqat sotuv voronkalari; boshqasi (HR) — 404, lid kartasi kabi borligi ham bilinmasin
+        if (targetologPolicy.isCurrent() && !p.visibleTo(UserRole.TARGETOLOG)) {
+            throw CodedException.notFound("leadPipeline.notFound", raw);
+        }
+        return p.id();
+    }
+
+    // ── V103: TARGETOLOG uchun tushum (revenue) — show-revenue=false bo'lsa null ──
+
+    private SourceRow shown(SourceRow r) {
+        return !targetologPolicy.hideRevenue() ? r : new SourceRow(r.key(), r.label(), r.leads(), r.visited(),
+            r.converted(), r.firstPayments(), null, r.conversionPercent());
+    }
+
+    private MetaAdDtos.AdRow shown(MetaAdDtos.AdRow r) {
+        return !targetologPolicy.hideRevenue() ? r : new MetaAdDtos.AdRow(r.key(), r.adName(), r.adsetName(),
+            r.campaignId(), r.campaignName(), r.thumbnailUrl(), r.leads(), r.converted(), r.paid(), null,
+            r.conversionPercent(), r.paidPercent());
+    }
+
+    private UtmDtos.UtmRow shown(UtmDtos.UtmRow r) {
+        return !targetologPolicy.hideRevenue() ? r : new UtmDtos.UtmRow(r.key(), r.source(), r.campaign(), r.leads(),
+            r.converted(), r.paid(), null, r.conversionPercent(), r.paidPercent());
     }
 
     @Transactional(readOnly = true)
@@ -114,7 +144,8 @@ public class SourceAnalyticsService {
         byKey.forEach((key, acc) -> rows.add(acc.row(key, label(g, key, formNames))));
         rows.sort(unknownLast(SourceRow::key, Comparator.comparingLong(SourceRow::leads).reversed()
             .thenComparing(SourceRow::key)));
-        return new SourceReport(f, t, g, withImported, total.row("TOTAL", null), rows);
+        return new SourceReport(f, t, g, withImported, shown(total.row("TOTAL", null)),
+            rows.stream().map(this::shown).toList());
     }
 
     /**
@@ -183,7 +214,7 @@ public class SourceAnalyticsService {
             .thenComparing(Comparator.comparingLong(MetaAdDtos.AdRow::leads).reversed())
             .thenComparing(MetaAdDtos.AdRow::key));
         return new MetaAdDtos.AdReport(f, t,
-            adRow("TOTAL", total, null, null, null, null, null), rows);
+            shown(adRow("TOTAL", total, null, null, null, null, null)), rows.stream().map(this::shown).toList());
     }
 
     /** leads-by-utm guruhlash. */
@@ -255,7 +286,7 @@ public class SourceAnalyticsService {
             .thenComparing(Comparator.comparingLong(UtmDtos.UtmRow::leads).reversed())
             .thenComparing(UtmDtos.UtmRow::key, String.CASE_INSENSITIVE_ORDER));
         return new UtmDtos.UtmReport(f, t, g.name().toLowerCase(Locale.ROOT), pipeline,
-            utmRow("TOTAL", null, null, total), rows);
+            shown(utmRow("TOTAL", null, null, total)), rows.stream().map(this::shown).toList());
     }
 
     private static UtmDtos.UtmRow utmRow(String key, String source, String campaign, Acc acc) {

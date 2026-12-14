@@ -83,6 +83,7 @@ spring:
         - classpath:db/migration/V99__audit_http_layer.sql
         - classpath:db/migration/V101__lead_pipelines_utm.sql
         - classpath:db/migration/V102__hr_reject_reasons.sql
+        - classpath:db/migration/V103__stage_show_on_board_targetolog.sql
         - classpath:pgtest-schema.sql
 
 app:

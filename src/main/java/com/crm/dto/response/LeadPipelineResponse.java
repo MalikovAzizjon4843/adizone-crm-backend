@@ -47,6 +47,8 @@ public class LeadPipelineResponse {
         private StageCategory category;
         private Boolean isActive;
         private Boolean requiresTask;
+        /** Kanban doskasida ko'rinadimi (V103). */
+        private Boolean showOnBoard;
         private long leads;
     }
 }

@@ -129,6 +129,7 @@ public class LeadFeedService {
     private final LeadService leadService;
     private final TaskService taskService;
     private final ObjectMapper objectMapper;
+    private final TargetologPolicy targetologPolicy;
 
     /**
      * @param before {@code nextBefore} (oldingi javobdan) yoki ISO sana/vaqt ({@code 2026-12-01},
@@ -157,10 +158,13 @@ public class LeadFeedService {
             Map<Long, Task> byId = tasks.stream().collect(Collectors.toMap(Task::getId, Function.identity()));
             addReschedules(drafts, auditLogRepository.findByEntityTypeAndEntityIdIn("Task", byId.keySet()), byId);
         }
-        List<PhoneCall> calls = phoneCallRepository.findByLeadIdOrderByStartedAtDesc(leadId).stream()
-            .filter(c -> scope.isAll() || Objects.equals(c.getUserId(), scope.userId()))
-            .toList();
-        addCalls(drafts, calls);
+        // V103: TARGETOLOG — qo'ng'iroqlar (va yozuvlari) lentada yo'q
+        if (!targetologPolicy.isCurrent()) {
+            List<PhoneCall> calls = phoneCallRepository.findByLeadIdOrderByStartedAtDesc(leadId).stream()
+                .filter(c -> scope.isAll() || Objects.equals(c.getUserId(), scope.userId()))
+                .toList();
+            addCalls(drafts, calls);
+        }
 
         drafts.sort(NEWEST_FIRST);
         List<Draft> older = cursor == null ? drafts : drafts.stream().filter(cursor::isBefore).toList();
@@ -181,7 +185,7 @@ public class LeadFeedService {
         p.put("origin", origin);
         p.put("source", lead.getSource());
         p.put("fullName", lead.getFullName());
-        p.put("phone", lead.getPhone());
+        p.put("phone", targetologPolicy.phone(lead.getPhone()));
         p.put("course", lead.getCourse());
         p.put("format", lead.getFormat());
         if (ORIGIN_META.equals(origin) || lead.getMetaFormId() != null) {
@@ -336,8 +340,11 @@ public class LeadFeedService {
                 }
                 Map<String, Object> p = new LinkedHashMap<>();
                 p.put("field", field.toString());
-                p.put("old", change.get(OLD_KEY));
-                p.put("new", change.get(NEW_KEY));
+                // V103: telefon yashirilgan bo'lsa (TARGETOLOG, show-phone=false) — eski/yangi qiymat ham chiqmasin
+                boolean maskPhone = field.toString().toLowerCase(java.util.Locale.ROOT).contains("phone")
+                    && targetologPolicy.hidePhone();
+                p.put("old", maskPhone ? null : change.get(OLD_KEY));
+                p.put("new", maskPhone ? null : change.get(NEW_KEY));
                 p.put("action", log.getAction());
                 out.add(auditDraft("audit:" + log.getId() + ":" + field, TYPE_FIELD_CHANGED, log, p));
             }

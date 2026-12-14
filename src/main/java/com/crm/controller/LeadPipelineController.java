@@ -32,6 +32,7 @@ public class LeadPipelineController {
 
     private final LeadPipelineService service;
 
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping
     public ResponseEntity<ApiResponse<List<LeadPipelineResponse>>> list(
             @RequestParam(name = "all", required = false, defaultValue = "false") boolean all) {

@@ -104,6 +104,7 @@ public class LeadController {
      * phone, name, format (+none), rejectReasons (+none)}; ko'p qiymatlilari takrorlanuvchi parametr. Eski
      * parametrlar ({@code status, search, assignedUserId, unassigned, fromDate, toDate, source, stageId}) ham ishlaydi.
      */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping
     public ResponseEntity<ApiResponse<PageResponse<LeadResponse>>> getAll(
             @RequestParam(name = "page", defaultValue = "0") int page,
@@ -166,6 +167,7 @@ public class LeadController {
      * Doira ro'yxat bilan bir xil (SALES_MANAGER — o'z lidlari). Filtr: {@code ?ads=<ad_id>&campaigns=<campaign_id>},
      * {@code none} — reklamasiz.
      */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping(value = "/ad-options")
     public ResponseEntity<ApiResponse<com.crm.dto.response.MetaAdDtos.AdOptions>> adOptions() {
         return ResponseEntity.ok(ApiResponse.success(metaAdOptionsService.options()));
@@ -175,24 +177,27 @@ public class LeadController {
      * Filtr uchun sayt UTM qiymatlari (V101), lid soni bilan: {@code sources, mediums, campaigns, contents} va
      * {@code withoutUtm}. Doira va voronka ({@code pipelineId}, standart — default) ro'yxat bilan bir xil.
      */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping(value = "/utm-options")
     public ResponseEntity<ApiResponse<com.crm.dto.response.UtmDtos.UtmOptions>> utmOptions(
             @RequestParam(name = "pipelineId", required = false) String pipelineId) {
         return ResponseEntity.ok(ApiResponse.success(utmLinkService.options(pipelineId)));
     }
 
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping("/kanban-stats")
     public ResponseEntity<ApiResponse<LeadKanbanStatsResponse>> getKanbanStats(@ModelAttribute LeadFilter filter) {
         return ResponseEntity.ok(ApiResponse.success(leadService.getKanbanStats(filter)));
     }
 
-    /** Tayinlash ro'yxati uchun — ma'muriyat va sotuv bo'limi rahbari. */
+    /** Tayinlash ro'yxati uchun — ma'muriyat va sotuv bo'limi rahbari; TARGETOLOG — faqat filtr uchun (o'qish, V103). */
     @GetMapping("/operators")
-    @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD')")
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','TARGETOLOG')")
     public ResponseEntity<ApiResponse<List<LeadOperatorResponse>>> getOperators() {
         return ResponseEntity.ok(ApiResponse.success(leadService.getOperators()));
     }
 
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping("/{id:\\d+}")
     public ResponseEntity<ApiResponse<LeadResponse>> getById(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success(leadService.getById(id)));
@@ -302,6 +307,7 @@ public class LeadController {
                 leadService.addComment(id, request)));
     }
 
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping("/{id:\\d+}/comments")
     public ResponseEntity<ApiResponse<PageResponse<LeadCommentResponse>>> getComments(
             @PathVariable Long id,
@@ -311,6 +317,7 @@ public class LeadController {
     }
 
     /** Lid kartasidagi vazifalar: ochiqlar yuqorida, keyin yopilganlar. */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping("/{id:\\d+}/tasks")
     public ResponseEntity<ApiResponse<List<TaskResponse>>> getTasks(@PathVariable Long id) {
         return ResponseEntity.ok(ApiResponse.success(taskService.getByLead(id)));
@@ -324,6 +331,7 @@ public class LeadController {
      * <p>ESKI shakl (deprecated, hozirgi frontend uchun): {@code page}/{@code size} berilsa va {@code before}/{@code limit}
      * berilmasa — {@link LeadTimelineService} ning {@code {items, page, openTasks}} javobi o'zgarishsiz.
      */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping("/{id:\\d+}/timeline")
     public ResponseEntity<ApiResponse<Object>> getTimeline(
             @PathVariable(name = "id") Long id,
@@ -347,6 +355,7 @@ public class LeadController {
                 "Izoh qo'shildi", leadService.addNote(leadId, request)));
     }
 
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping("/{leadId:\\d+}/notes")
     public ResponseEntity<ApiResponse<List<LeadNoteResponse>>> getNotes(
             @PathVariable Long leadId) {
@@ -370,6 +379,7 @@ public class LeadController {
     }
 
     /** Bosqich o'tishlari tarixi — yangidan eskiga. */
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD','SALES_MANAGER','TARGETOLOG')")
     @GetMapping("/{id:\\d+}/history")
     public ResponseEntity<ApiResponse<List<LeadStatusHistoryResponse>>> getHistory(
             @PathVariable Long id) {

@@ -27,7 +27,9 @@ import java.util.Set;
  *   <li>ADMIN, SUPER_ADMIN, SALES_HEAD — hamma lidlar va vazifalar, cheklovsiz; lidni istalgan
  *       operatorga (qayta) tayinlaydi;</li>
  *   <li>SALES_MANAGER — faqat {@code assignedUser} o'zi bo'lgan lidlar ({@code app.leads.sales-see-unassigned=true}
- *       bo'lsa biriktirilmaganlari ham).</li>
+ *       bo'lsa biriktirilmaganlari ham);</li>
+ *   <li>TARGETOLOG (V103) — barcha sotuv ({@code counts_in_sales}) voronkalari lidlari, mas'ulidan qat'i nazar; faqat
+ *       o'qish. Lid / vazifa mas'uli bo'la olmaydi ({@link #canBeOperator}).</li>
  * </ul>
  *
  * <p>Doira {@link LeadScope} sifatida qaytadi ({@link #currentScope()}): ro'yxat so'rovlari uning
@@ -110,6 +112,11 @@ public class LeadAccessService {
         if (user.getRole() == UserRole.SALES_MANAGER) {
             return LeadScope.own(user.getId(), salesSeeUnassigned)
                 .hiding(leadStageService.hiddenCodesFor(user.getRole()));
+        }
+        // V103: TARGETOLOG — barcha sotuv lidlari (mas'ulidan qat'i nazar), faqat counts_in_sales voronkalar
+        // (PipelineView.visibleTo). Faqat o'qish — yozuv yo'llari SecurityConfig/TargetologAccess da yopiq.
+        if (user.getRole() == UserRole.TARGETOLOG) {
+            return LeadScope.all().hiding(leadStageService.hiddenCodesFor(user.getRole()));
         }
         throw new ForbiddenException("Lidlarga ruxsat yo'q");
     }
