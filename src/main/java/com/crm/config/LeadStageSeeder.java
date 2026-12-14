@@ -1,8 +1,10 @@
 package com.crm.config;
 
+import com.crm.entity.LeadPipeline;
 import com.crm.entity.LeadStage;
 import com.crm.entity.enums.FunnelStep;
 import com.crm.entity.enums.StageKind;
+import com.crm.repository.LeadPipelineRepository;
 import com.crm.repository.LeadStageRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -12,6 +14,7 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -49,6 +52,8 @@ import java.util.List;
 public class LeadStageSeeder implements ApplicationRunner {
 
     private final LeadStageRepository leadStageRepository;
+    private final LeadPipelineRepository leadPipelineRepository;
+    private final com.crm.service.LeadStageService leadStageService;
 
     @Override
     public void run(ApplicationArguments args) {
@@ -64,7 +69,10 @@ public class LeadStageSeeder implements ApplicationRunner {
             return;
         }
 
-        List<LeadStage> stages = List.of(
+        // V101: voronkalar LeadPipelineSeeder (@Order 90) da yaratilgan; sotuv bosqichlari default voronkaga
+        Long salesId = leadPipelineRepository.findAllByOrderBySortOrderAscIdAsc().stream()
+            .filter(p -> Boolean.TRUE.equals(p.getIsDefault())).map(LeadPipeline::getId).findFirst().orElse(null);
+        List<LeadStage> stages = new ArrayList<>(List.of(
             stage(1, "NEW", "Yangi", "Новый", "New",
                 "secondary", StageKind.OPEN, false),
             stage(2, "CONTACTED", "Bog'lanildi", "Связались", "Contacted",
@@ -95,10 +103,30 @@ public class LeadStageSeeder implements ApplicationRunner {
                 "success", StageKind.CONVERTED, false),
             stage(10, "REJECTED", "Rad etildi",
                 "Отклонён", "Rejected",
-                "danger", StageKind.REJECTED, false));
+                "danger", StageKind.REJECTED, false)));
+        stages.forEach(st -> st.setPipelineId(salesId));
+
+        // HR voronkasi (V101 bilan bir xil): bo'sh bazada uning bosqichlari ham shu yerda — migratsiya bo'sh
+        // lead_stages ga yozmaydi (aks holda bu seed o'tkazib yuborilardi).
+        leadPipelineRepository.findByCode(LeadPipeline.HR).ifPresent(hr -> {
+            LeadStage vacancy = stage(11, "VAKANSIYA", "Vakansiya", "Вакансия", "Vacancy",
+                "secondary", StageKind.OPEN, false);
+            LeadStage interview = stage(12, "SUHBAT", "Suhbat", "Собеседование", "Interview",
+                "info", StageKind.OPEN, false);
+            LeadStage hired = stage(13, "HR_HIRED", "Ishga olindi", "Принят на работу", "Hired",
+                "success", StageKind.OPEN, false);
+            hired.setCategory(com.crm.entity.enums.StageCategory.WON);
+            LeadStage rejected = stage(14, "HR_REJECTED", "Rad etildi", "Отказ", "Rejected",
+                "danger", StageKind.REJECTED, false);
+            for (LeadStage st : List.of(vacancy, interview, hired, rejected)) {
+                st.setPipelineId(hr.getId());
+                stages.add(st);
+            }
+        });
 
         try {
             leadStageRepository.saveAll(stages);
+            leadStageService.invalidate();
             log.info("lead_stages: {} ta bosqich yozildi", stages.size());
         } catch (Exception e) {
             // Seed ilovani yiqitmaydi — bosqichlar qo'lda ham qo'shilishi mumkin

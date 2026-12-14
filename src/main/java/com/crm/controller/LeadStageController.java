@@ -27,9 +27,11 @@ public class LeadStageController {
 
     private final LeadStageService leadStageService;
 
+    /** {@code pipelineId} (V101) — faqat shu voronka bosqichlari; berilmasa — hammasi (javobda {@code pipelineId}). */
     @GetMapping
-    public ResponseEntity<ApiResponse<List<LeadStageResponse>>> getAll() {
-        return ResponseEntity.ok(ApiResponse.success(leadStageService.getAll()));
+    public ResponseEntity<ApiResponse<List<LeadStageResponse>>> getAll(
+            @RequestParam(name = "pipelineId", required = false) Long pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(leadStageService.getAll(pipelineId)));
     }
 
     @PostMapping

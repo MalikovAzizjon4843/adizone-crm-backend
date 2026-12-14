@@ -122,6 +122,11 @@ public class MetaAdminService {
         if (request.getLeadType() != null) {
             form.setLeadType(request.getLeadType());
         }
+        if (Boolean.TRUE.equals(request.getClearPipeline())) {
+            form.setPipelineId(null);
+        } else if (request.getPipelineId() != null) {
+            form.setPipelineId(leadStageService.requirePipeline(request.getPipelineId()).id());
+        }
         if (request.getDefaultStageCode() != null) {
             form.setDefaultStageCode(blankToNull(request.getDefaultStageCode()) == null
                 ? null
@@ -151,6 +156,15 @@ public class MetaAdminService {
         }
         if (request.getActive() != null) {
             form.setActive(request.getActive());
+        }
+
+        // V101: standart bosqich forma voronkasiga tegishli bo'lishi kerak — aks holda lid boshqa voronkaga tushardi
+        if (blankToNull(form.getDefaultStageCode()) != null) {
+            Long formPipeline = form.getPipelineId() != null ? form.getPipelineId() : leadStageService.defaultPipelineId();
+            if (!java.util.Objects.equals(leadStageService.pipelineIdOf(form.getDefaultStageCode()), formPipeline)) {
+                throw com.crm.exception.CodedException.badRequest("meta.form.stagePipelineMismatch",
+                    form.getDefaultStageCode());
+            }
         }
 
         // Vazifa yoqilgan, lekin vaqt savoli ko'rsatilmagan — sozlama
@@ -300,6 +314,10 @@ public class MetaAdminService {
             .leadsCount(form.getLeadsCount())
             .leadType(form.getLeadType())
             .defaultStageCode(form.getDefaultStageCode())
+            .pipelineId(form.getPipelineId() != null ? form.getPipelineId() : leadStageService.defaultPipelineId())
+            .pipelineCode(leadStageService.pipeline(form.getPipelineId() != null ? form.getPipelineId()
+                : leadStageService.defaultPipelineId()).map(LeadStageService.PipelineView::code).orElse(null))
+            .pipelineDefault(form.getPipelineId() == null)
             .defaultStudyFormat(form.getDefaultStudyFormat())
             .formatOnlineKeywords(form.getFormatOnlineKeywords() != null ? form.getFormatOnlineKeywords()
                 : String.join(", ", MetaFormatDetector.DEFAULT_ONLINE))

@@ -57,9 +57,10 @@ public class AnalyticsController {
             @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
             @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
             @RequestParam(name = "groupBy", required = false) String groupBy,
-            @RequestParam(name = "includeImported", required = false) Boolean includeImported) {
+            @RequestParam(name = "includeImported", required = false) Boolean includeImported,
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
         return ResponseEntity.ok(ApiResponse.success(
-            sourceAnalyticsService.sources(from, to, groupBy, includeImported)));
+            sourceAnalyticsService.sources(from, to, groupBy, includeImported, pipelineId)));
     }
 
     /**
@@ -74,8 +75,25 @@ public class AnalyticsController {
     @GetMapping(value = "/leads-by-ad")
     public ResponseEntity<ApiResponse<com.crm.dto.response.MetaAdDtos.AdReport>> leadsByAd(
             @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
-            @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to) {
-        return ResponseEntity.ok(ApiResponse.success(sourceAnalyticsService.leadsByAd(from, to)));
+            @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(sourceAnalyticsService.leadsByAd(from, to, pipelineId)));
+    }
+
+    /**
+     * Sayt UTM atributsiyasi (V101): {@code groupBy=campaign|content|source} (standart campaign) — lidlar, o'quvchiga
+     * aylangan, to'lagan, tushum, konversiya %. Standart — faqat sotuv voronkalari; {@code pipelineId} — aniq voronka.
+     * SA, ADMIN, SALES_HEAD (SecurityConfig).
+     */
+    @GetMapping(value = "/leads-by-utm")
+    @PreAuthorize(value = "hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD')")
+    public ResponseEntity<ApiResponse<com.crm.dto.response.UtmDtos.UtmReport>> leadsByUtm(
+            @RequestParam(name = "from", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,
+            @RequestParam(name = "to", required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate to,
+            @RequestParam(name = "groupBy", required = false) String groupBy,
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(
+            sourceAnalyticsService.leadsByUtm(from, to, groupBy, pipelineId)));
     }
 
     @GetMapping("/student-flow")

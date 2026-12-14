@@ -56,4 +56,11 @@ public class LeadStageRequest {
 
     /** Direktor dashboardi voronka qadami (NONE / CONTACTED / VISITED); null — o'zgarmaydi. */
     private com.crm.entity.enums.FunnelStep funnelStep;
+
+    /**
+     * Voronka (V101, {@code lead_pipelines.id}). Yaratishda null — default voronka; tahrirda null — o'zgarmaydi.
+     * Boshqa voronkaga faqat lidsiz, OPEN bosqich ko'chadi (400 {@code leadStage.pipeline.hasLeads} /
+     * {@code leadStage.pipeline.systemStage}).
+     */
+    private Long pipelineId;
 }

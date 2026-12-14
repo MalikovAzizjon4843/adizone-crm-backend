@@ -6,13 +6,16 @@ import com.crm.audit.Audited;
 import com.crm.config.Messages;
 import com.crm.dto.request.LeadStageRequest;
 import com.crm.dto.response.LeadStageResponse;
+import com.crm.entity.LeadPipeline;
 import com.crm.entity.LeadStage;
 import com.crm.entity.enums.StageCategory;
 import com.crm.entity.enums.StageKind;
 import com.crm.entity.enums.StudyFormat;
+import com.crm.entity.enums.UserRole;
 import com.crm.exception.BadRequestException;
 import com.crm.exception.CodedException;
 import com.crm.exception.ResourceNotFoundException;
+import com.crm.repository.LeadPipelineRepository;
 import com.crm.repository.LeadRepository;
 import com.crm.repository.LeadStageRepository;
 import lombok.RequiredArgsConstructor;
@@ -22,10 +25,14 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.text.Normalizer;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -51,6 +58,7 @@ public class LeadStageService {
 
     private final LeadStageRepository leadStageRepository;
     private final LeadRepository leadRepository;
+    private final LeadPipelineRepository leadPipelineRepository;
     private final Messages messages;
 
     /**
@@ -62,18 +70,52 @@ public class LeadStageService {
      * boshqa oqim eski suratni ko'rishi mumkin — bosqich nomlari uchun bu
      * zararsiz va keyingi murojaatda o'zi tuzaladi.
      */
-    private volatile Map<String, Snapshot> cache;
+    private volatile State cache;
 
-    /** Keshdagi bitta bosqich — entity emas, sessiyaga bog'liq bo'lmasin. */
+    /** Keshdagi bitta bosqich — entity emas, sessiyaga bog'liq bo'lmasin. {@code pipelineId} — NULL bo'lsa default. */
     private record Snapshot(String code, String nameUz, String nameRu, String nameEn,
                             StageKind kind, boolean active, int sortOrder,
                             boolean requiresAmount, boolean requiresTask,
-                            com.crm.entity.enums.FunnelStep funnelStep, StageCategory category) {
+                            com.crm.entity.enums.FunnelStep funnelStep, StageCategory category,
+                            Long pipelineId) {
+    }
+
+    /** Bosqichlar ({@code code → snapshot}, voronka tartibida) va voronkalar ({@code id → view}) bitta suratda. */
+    private record State(Map<String, Snapshot> stages, Map<Long, PipelineView> pipelines, Long defaultPipelineId) {
+    }
+
+    /**
+     * Voronka (V101) — keshdagi ko'rinishi. {@code visibleRoles} bo'sh bo'lmaydi (bo'sh qator — standart sotuv
+     * rollari); SUPER_ADMIN har doim ko'radi ({@link #visibleTo}).
+     */
+    public record PipelineView(Long id, String code, String nameUz, String nameRu, String nameEn, int sortOrder,
+                               boolean isDefault, boolean active, boolean countsInSales, Set<UserRole> visibleRoles) {
+
+        public boolean visibleTo(UserRole role) {
+            return role == UserRole.SUPER_ADMIN || (role != null && visibleRoles.contains(role));
+        }
+
+        public String label() {
+            return switch (LocaleContextHolder.getLocale().getLanguage()) {
+                case "ru" -> nameRu;
+                case "en" -> nameEn;
+                default -> nameUz;
+            };
+        }
     }
 
     @Transactional(readOnly = true)
     public List<LeadStageResponse> getAll() {
+        return getAll(null);
+    }
+
+    /** {@code pipelineId} berilsa — faqat shu voronka bosqichlari (noma'lum id — 400 {@code leadPipeline.notFound}). */
+    @Transactional(readOnly = true)
+    public List<LeadStageResponse> getAll(Long pipelineId) {
+        Long only = pipelineId != null ? requirePipeline(pipelineId).id() : null;
+        Long def = defaultPipelineId();
         return leadStageRepository.findAllByOrderBySortOrderAscIdAsc().stream()
+            .filter(st -> only == null || only.equals(st.getPipelineId() != null ? st.getPipelineId() : def))
             .map(this::toResponse)
             .collect(Collectors.toList());
     }
@@ -85,8 +127,12 @@ public class LeadStageService {
         label = "#result.nameUz")
     public LeadStageResponse create(LeadStageRequest request) {
         String color = requireColor(request.getColor());
+        Long pipelineId = request.getPipelineId() != null
+            ? requirePipeline(request.getPipelineId()).id()
+            : requireDefaultPipelineId();
         // Yangi bosqich doim OPEN: yakuniy turlar bittadan bo'lishi kerak.
         LeadStage stage = LeadStage.builder()
+            .pipelineId(pipelineId)
             .code(generateCode(request.getNameUz()))
             .nameUz(request.getNameUz().trim())
             .nameRu(request.getNameRu().trim())
@@ -114,6 +160,7 @@ public class LeadStageService {
         AuditContext.change("requiresAmount", null, saved.getRequiresAmount());
         AuditContext.change("requiresTask", null, saved.getRequiresTask());
         AuditContext.change("isActive", null, saved.getIsActive());
+        AuditContext.change("pipelineId", null, saved.getPipelineId());
         invalidateCache();
         return toResponse(saved);
     }
@@ -164,6 +211,21 @@ public class LeadStageService {
             StageCategory category = requireCategory(stage.getKind(), request.getCategory());
             AuditContext.change("category", stage.getCategory(), category);
             stage.setCategory(category);
+        }
+        Long currentPipeline = stage.getPipelineId() != null ? stage.getPipelineId() : defaultPipelineId();
+        if (request.getPipelineId() != null && !request.getPipelineId().equals(currentPipeline)) {
+            Long target = requirePipeline(request.getPipelineId()).id();
+            // Bosqich boshqa voronkaga faqat bo'sh bo'lsa ko'chadi: aks holda lidlar "jimgina" voronka almashtirardi
+            // (audit va tarixsiz). Lidlarni ko'chirish — PATCH /api/leads/{id}/status.
+            if (stage.getKind().isFinal()) {
+                throw CodedException.badRequest("leadStage.pipeline.systemStage");
+            }
+            long leads = leadRepository.countByStatusCode(stage.getCode());
+            if (leads > 0) {
+                throw CodedException.badRequest("leadStage.pipeline.hasLeads", leads);
+            }
+            AuditContext.change("pipelineId", currentPipeline, target);
+            stage.setPipelineId(target);
         }
         LeadStage saved = leadStageRepository.save(stage);
         invalidateCache();
@@ -253,10 +315,13 @@ public class LeadStageService {
         return stage.code();
     }
 
-    /** Yopiq bosqich kodlari — avvalgi {@code LeadStatus.closed()} o'rniga. */
+    /**
+     * Yopiq bosqich kodlari — avvalgi {@code LeadStatus.closed()} o'rniga. V101: sotuvga kirmaydigan voronkaning
+     * WON toifali OPEN bosqichi (HR "Ishga olindi") ham yopiq — u yerda konvert yo'q, natija shu bosqichning o'zi.
+     */
     public Set<String> closedCodes() {
         return cache().values().stream()
-            .filter(st -> st.kind().isFinal())
+            .filter(st -> st.kind().isFinal() || isTerminal(st))
             .map(Snapshot::code)
             .collect(Collectors.toSet());
     }
@@ -310,9 +375,17 @@ public class LeadStageService {
         return fallback;
     }
 
-    /** Rad etilgan bosqich kodi — dashboard hisoblari uchun. */
+    /**
+     * Rad etilgan bosqich kodi — dashboard hisoblari uchun. V101: rad etish bosqichi har voronkada bo'lishi mumkin —
+     * default voronkaniki olinadi (bo'lmasa — birinchisi).
+     */
     public String rejectedCode() {
-        return requireSystemCode(StageKind.REJECTED);
+        Long def = defaultPipelineId();
+        return cache().values().stream()
+            .filter(st -> st.kind() == StageKind.REJECTED && java.util.Objects.equals(st.pipelineId(), def))
+            .map(Snapshot::code)
+            .findFirst()
+            .orElseGet(() -> requireSystemCode(StageKind.REJECTED));
     }
 
     /** Lid shu bosqichlarning birida bo'lsa — allaqachon konvert qilingan. */
@@ -339,13 +412,13 @@ public class LeadStageService {
      */
     public boolean requiresTask(String code) {
         Snapshot stage = cache().get(normalize(code));
-        return stage != null && stage.kind() == StageKind.OPEN && stage.requiresTask();
+        return stage != null && stage.kind() == StageKind.OPEN && stage.requiresTask() && !isTerminal(stage);
     }
 
     /** {@link #requiresTask} true bo'lgan bosqich kodlari — vazifasiz lidlar hisobi uchun. */
     public Set<String> requiredTaskCodes() {
         return cache().values().stream()
-            .filter(st -> st.kind() == StageKind.OPEN && st.requiresTask())
+            .filter(st -> st.kind() == StageKind.OPEN && st.requiresTask() && !isTerminal(st))
             .map(Snapshot::code)
             .collect(Collectors.toSet());
     }
@@ -416,7 +489,170 @@ public class LeadStageService {
 
     public boolean isClosed(String code) {
         Snapshot stage = cache().get(normalize(code));
-        return stage != null && stage.kind().isFinal();
+        return stage != null && (stage.kind().isFinal() || isTerminal(stage));
+    }
+
+    // ── Voronkalar (V101) ───────────────────────────────────────────────
+
+    /** Default voronka id si; voronkalar jadvali bo'sh bo'lsa (seed hali ishlamagan) — null. */
+    public Long defaultPipelineId() {
+        return state().defaultPipelineId();
+    }
+
+    /** Voronkalar {@code sortOrder} tartibida (nofaollari ham). */
+    public List<PipelineView> pipelines() {
+        return state().pipelines().values().stream()
+            .sorted(Comparator.comparingInt(PipelineView::sortOrder).thenComparing(PipelineView::id))
+            .toList();
+    }
+
+    public Optional<PipelineView> pipeline(Long id) {
+        return id == null ? Optional.empty() : Optional.ofNullable(state().pipelines().get(id));
+    }
+
+    /** Noma'lum id — 400 {@code leadPipeline.notFound}. */
+    public PipelineView requirePipeline(Long id) {
+        return pipeline(id).orElseThrow(() -> CodedException.badRequest("leadPipeline.notFound", id));
+    }
+
+    /** Id yoki kod (registrsiz) bo'yicha; topilmasa — 400 {@code leadPipeline.notFound}. */
+    public PipelineView requirePipeline(String idOrCode) {
+        String raw = idOrCode != null ? idOrCode.trim() : "";
+        if (raw.matches("\\d{1,18}")) {
+            return requirePipeline(Long.valueOf(raw));
+        }
+        String code = raw.toUpperCase(Locale.ROOT);
+        return state().pipelines().values().stream().filter(p -> p.code().equals(code)).findFirst()
+            .orElseThrow(() -> CodedException.badRequest("leadPipeline.notFound", idOrCode));
+    }
+
+    /**
+     * Lid bosqichining voronkasi. Noma'lum (o'chirilgan / eski) kod — default voronka: bunday lidlar avval ham
+     * yagona voronkada edi va ro'yxatdan yo'qolib qolmasligi kerak.
+     */
+    public Long pipelineIdOf(String code) {
+        Snapshot stage = cache().get(normalize(code));
+        return stage != null ? stage.pipelineId() : defaultPipelineId();
+    }
+
+    /** Shu voronka bosqichlari (nofaollari ham) — {@code status IN (...)} filtri uchun. */
+    public Set<String> codesOfPipeline(Long pipelineId) {
+        return cache().values().stream()
+            .filter(st -> java.util.Objects.equals(st.pipelineId(), pipelineId))
+            .map(Snapshot::code)
+            .collect(Collectors.toCollection(java.util.LinkedHashSet::new));
+    }
+
+    /** Boshqa voronkalar bosqichlari — default voronka filtri {@code status NOT IN (...)} (eski kodlar ham qolsin). */
+    public Set<String> codesOutsidePipeline(Long pipelineId) {
+        return cache().values().stream()
+            .filter(st -> !java.util.Objects.equals(st.pipelineId(), pipelineId))
+            .map(Snapshot::code)
+            .collect(Collectors.toSet());
+    }
+
+    /**
+     * {@link #nonSalesCodes()} — JPQL {@code NOT IN :excluded} uchun: bo'sh bo'lsa sentinel {@code "__NONE__"}
+     * (bo'sh {@code IN ()} ba'zi bazalarda xato).
+     */
+    public Set<String> nonSalesCodesForQuery() {
+        Set<String> codes = nonSalesCodes();
+        return codes.isEmpty() ? Set.of("__NONE__") : codes;
+    }
+
+    /** Sotuv hisobotlariga KIRMAYDIGAN ({@code counts_in_sales = false}) voronkalar bosqichlari. */
+    public Set<String> nonSalesCodes() {
+        State st = state();
+        return st.stages().values().stream()
+            .filter(s -> !inSales(st, s.pipelineId()))
+            .map(Snapshot::code)
+            .collect(Collectors.toSet());
+    }
+
+    /** Lid sotuv hisobotlariga kiradimi (bosqich voronkasi {@code counts_in_sales}). Noma'lum kod — kiradi. */
+    public boolean countsInSales(String code) {
+        State st = state();
+        Snapshot stage = st.stages().get(normalize(code));
+        return stage == null || inSales(st, stage.pipelineId());
+    }
+
+    /**
+     * Shu rolga KO'RINMAYDIGAN voronkalar bosqichlari — {@code LeadScope} ularni ro'yxat, kanban, karta, qidiruvdan
+     * chiqaradi. SUPER_ADMIN — bo'sh to'plam.
+     */
+    public Set<String> hiddenCodesFor(UserRole role) {
+        State st = state();
+        if (role == UserRole.SUPER_ADMIN) {
+            return Set.of();
+        }
+        Set<Long> hidden = st.pipelines().values().stream().filter(p -> !p.visibleTo(role))
+            .map(PipelineView::id).collect(Collectors.toSet());
+        if (hidden.isEmpty()) {
+            return Set.of();
+        }
+        return st.stages().values().stream().filter(s -> hidden.contains(s.pipelineId()))
+            .map(Snapshot::code).collect(Collectors.toSet());
+    }
+
+    /**
+     * Voronkaning birinchi bosqichi — yangi lid tushadigan joy: faol, OPEN, yopiq bo'lmagan, {@code sortOrder} bo'yicha
+     * birinchi. Default voronkada {@link com.crm.entity.Lead#DEFAULT_STATUS} faol bo'lsa — u (avvalgi xulq).
+     */
+    public Optional<String> firstStageOf(Long pipelineId) {
+        Long pid = pipelineId != null ? pipelineId : defaultPipelineId();
+        if (java.util.Objects.equals(pid, defaultPipelineId())) {
+            Snapshot def = cache().get(com.crm.entity.Lead.DEFAULT_STATUS);
+            if (def != null && def.active() && java.util.Objects.equals(def.pipelineId(), pid)) {
+                return Optional.of(def.code());
+            }
+        }
+        return cache().values().stream()
+            .filter(st -> java.util.Objects.equals(st.pipelineId(), pid) && st.active()
+                && st.kind() == StageKind.OPEN && !isTerminal(st))
+            .min(Comparator.comparingInt(Snapshot::sortOrder))
+            .map(Snapshot::code);
+    }
+
+    /** Yangi bosqich / tizim chaqiruvlari uchun: default voronka bo'lmasa — 400 (seed ishlamagan). */
+    private Long requireDefaultPipelineId() {
+        Long id = defaultPipelineId();
+        if (id == null) {
+            throw CodedException.badRequest("leadPipeline.default.missing");
+        }
+        return id;
+    }
+
+    private static boolean inSales(State st, Long pipelineId) {
+        PipelineView p = pipelineId != null ? st.pipelines().get(pipelineId) : null;
+        return p == null || p.countsInSales();
+    }
+
+    /** Sotuvdan tashqari voronkaning WON toifali OPEN bosqichi — yakuniy natija (HR_HIRED). */
+    private boolean isTerminal(Snapshot stage) {
+        return stage.kind() == StageKind.OPEN && stage.category() == StageCategory.WON
+            && !inSales(state(), stage.pipelineId());
+    }
+
+    /** Voronkalar CRUD ({@code LeadPipelineService}) keshni shu yerdan bekor qiladi. */
+    public void invalidate() {
+        invalidateCache();
+    }
+
+    /** {@code "SUPER_ADMIN, ADMIN"} → rollar; tanilmagan nom tashlanadi; bo'sh — standart sotuv rollari. */
+    public static Set<UserRole> parseRoles(String raw) {
+        Set<UserRole> out = EnumSet.noneOf(UserRole.class);
+        if (raw != null) {
+            for (String part : raw.split(",")) {
+                String t = part.trim().toUpperCase(Locale.ROOT);
+                if (!t.isEmpty()) {
+                    Arrays.stream(UserRole.values()).filter(r -> r.name().equals(t)).findFirst().ifPresent(out::add);
+                }
+            }
+        }
+        if (out.isEmpty()) {
+            return parseRoles(LeadPipeline.DEFAULT_VISIBLE_ROLES);
+        }
+        return out;
     }
 
     /** Bosqichlar {@code sortOrder} tartibida — statistika ustunlari uchun. */
@@ -453,7 +689,11 @@ public class LeadStageService {
     // ── Kesh ────────────────────────────────────────────────────────────
 
     private Map<String, Snapshot> cache() {
-        Map<String, Snapshot> snapshot = cache;
+        return state().stages();
+    }
+
+    private State state() {
+        State snapshot = cache;
         if (snapshot == null) {
             synchronized (this) {
                 snapshot = cache;
@@ -466,7 +706,21 @@ public class LeadStageService {
         return snapshot;
     }
 
-    private Map<String, Snapshot> load() {
+    private State load() {
+        Map<Long, PipelineView> pipelines = new LinkedHashMap<>();
+        Long defaultId = null;
+        for (LeadPipeline p : leadPipelineRepository.findAllByOrderBySortOrderAscIdAsc()) {
+            pipelines.put(p.getId(), new PipelineView(p.getId(), p.getCode(), p.getNameUz(), p.getNameRu(),
+                p.getNameEn(), p.getSortOrder() != null ? p.getSortOrder() : 0, Boolean.TRUE.equals(p.getIsDefault()),
+                !Boolean.FALSE.equals(p.getActive()), !Boolean.FALSE.equals(p.getCountsInSales()),
+                parseRoles(p.getVisibleRoles())));
+            if (defaultId == null && Boolean.TRUE.equals(p.getIsDefault())) {
+                defaultId = p.getId();
+            }
+        }
+        if (defaultId == null && !pipelines.isEmpty()) {
+            defaultId = pipelines.keySet().iterator().next();   // default belgilanmagan — birinchisi
+        }
         Map<String, Snapshot> loaded = new LinkedHashMap<>();
         for (LeadStage stage : leadStageRepository.findAllByOrderBySortOrderAscIdAsc()) {
             loaded.put(stage.getCode(), new Snapshot(
@@ -476,10 +730,11 @@ public class LeadStageService {
                 Boolean.TRUE.equals(stage.getRequiresAmount()),
                 Boolean.TRUE.equals(stage.getRequiresTask()),
                 stage.getFunnelStep() != null ? stage.getFunnelStep() : com.crm.entity.enums.FunnelStep.NONE,
-                stage.getCategory() != null ? stage.getCategory() : StageCategory.defaultFor(stage.getKind())));
+                stage.getCategory() != null ? stage.getCategory() : StageCategory.defaultFor(stage.getKind()),
+                stage.getPipelineId() != null ? stage.getPipelineId() : defaultId));
         }
-        log.debug("lead_stages keshi yuklandi: {} ta bosqich", loaded.size());
-        return loaded;
+        log.debug("lead_stages keshi yuklandi: {} ta bosqich, {} ta voronka", loaded.size(), pipelines.size());
+        return new State(loaded, pipelines, defaultId);
     }
 
     private void invalidateCache() {
@@ -601,6 +856,9 @@ public class LeadStageService {
             .isActive(stage.getIsActive())
             .funnelStep(stage.getFunnelStep())
             .deletable(!stage.getKind().isFinal())
+            .pipelineId(stage.getPipelineId() != null ? stage.getPipelineId() : defaultPipelineId())
+            .pipelineCode(pipeline(stage.getPipelineId() != null ? stage.getPipelineId() : defaultPipelineId())
+                .map(PipelineView::code).orElse(null))
             .createdAt(stage.getCreatedAt())
             .updatedAt(stage.getUpdatedAt())
             .build();

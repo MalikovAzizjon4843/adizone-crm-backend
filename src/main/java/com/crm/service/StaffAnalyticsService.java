@@ -77,7 +77,7 @@ public class StaffAnalyticsService {
 
         Map<Long, long[]> leadStats = toLongPairMap(
             leadRepository.countAssignedAndConvertedGroupedByUser(
-                fromDt, toExclusive, leadStageService.convertedCodes()));
+                fromDt, toExclusive, leadStageService.convertedCodes(), leadStageService.nonSalesCodesForQuery()));
         Map<Long, PaymentAgg> payStats = toPaymentMap(
             paymentRepository.sumReceivedGroupedByUser(rangeFrom, rangeTo));
         Map<Long, Long> markedStats = toLongMap(
@@ -235,7 +235,7 @@ public class StaffAnalyticsService {
         LocalDateTime fromDt = from.atStartOfDay();
         LocalDateTime toEx = to.plusDays(1).atStartOfDay();
         long converted = leadRepository.countConvertedByUserInRange(
-            userId, fromDt, toEx, leadStageService.convertedCodes());
+            userId, fromDt, toEx, leadStageService.convertedCodes(), leadStageService.nonSalesCodesForQuery());
         List<Object[]> payRows = paymentRepository.sumReceivedByUserInRange(userId, from, to);
         BigDecimal amount = BigDecimal.ZERO;
         if (payRows != null && !payRows.isEmpty() && payRows.get(0) != null) {

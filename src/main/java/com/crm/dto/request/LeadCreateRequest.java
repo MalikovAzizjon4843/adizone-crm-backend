@@ -33,8 +33,14 @@ public class LeadCreateRequest {
     private String source;
     private String notes;
 
-    /** Berilmasa NEW. */
+    /** Berilmasa — {@code pipelineId} voronkasining birinchi bosqichi (u ham berilmasa — NEW). */
     private String status;
+
+    /**
+     * Voronka (V101) — {@code status} berilmaganda lid shu voronkaning birinchi bosqichiga tushadi. {@code status}
+     * bilan birga berilsa — bosqich shu voronkada bo'lishi shart (400 {@code lead.pipeline.stageMismatch}).
+     */
+    private Long pipelineId;
 
     /** {@code status} rad etish bosqichi bo'lsa MAJBURIY (V95) — {@link LeadStatusRequest#getRejectReasonId}. */
     private Long rejectReasonId;

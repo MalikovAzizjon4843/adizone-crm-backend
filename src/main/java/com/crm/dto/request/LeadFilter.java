@@ -53,6 +53,18 @@ public class LeadFilter {
     /** Meta kampaniya {@code campaign_id} lari va/yoki {@code none}. V98. */
     private List<String> campaigns = new ArrayList<>();
 
+    // ── V101 ────────────────────────────────────────────────────────────
+    /**
+     * Voronka: id yoki kod ({@code SALES}, {@code HR}). Berilmasa — DEFAULT voronka (kanban, ro'yxat, hisoblagichlar,
+     * eksport). {@code all} — doiradagi barcha voronkalar. Rolga ko'rinmaydigan voronka — 404 {@code leadPipeline.notFound}.
+     */
+    private String pipelineId;
+    /** Sayt UTM qiymatlari (aynan) va/yoki {@code none} — UTM siz. */
+    private List<String> utmSource = new ArrayList<>();
+    private List<String> utmCampaign = new ArrayList<>();
+    /** {@code utm_content} — kreativ nomi. */
+    private List<String> utmContent = new ArrayList<>();
+
     // ── Eski (o'zgarishsiz) ─────────────────────────────────────────────
     private String status;
     private String search;

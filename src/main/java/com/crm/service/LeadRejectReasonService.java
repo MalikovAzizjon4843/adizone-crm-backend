@@ -32,6 +32,7 @@ public class LeadRejectReasonService {
 
     private final LeadRejectReasonRepository repository;
     private final LeadAccessService leadAccessService;
+    private final LeadStageService leadStageService;
 
     /** Tekshirilgan sabab va izoh. {@code reason} — calls ilovasidan sababsiz kelganda null. */
     public record Resolved(LeadRejectReason reason, String comment) {
@@ -39,6 +40,12 @@ public class LeadRejectReasonService {
 
     @Transactional(readOnly = true)
     public List<LeadRejectReasonResponse> list(boolean all) {
+        return list(all, null);
+    }
+
+    /** V101: {@code pipelineId} — shu voronkada tanlanadigan sabablar (voronkasizlari + shu voronkaniki). */
+    @Transactional(readOnly = true)
+    public List<LeadRejectReasonResponse> list(boolean all, Long pipelineId) {
         if (all) {
             UserRole role = leadAccessService.getCurrentUserOrThrow().getRole();
             if (role != UserRole.SUPER_ADMIN && role != UserRole.ADMIN) {
@@ -48,7 +55,9 @@ public class LeadRejectReasonService {
         List<LeadRejectReason> rows = all
             ? repository.findAllByOrderBySortOrderAscIdAsc()
             : repository.findByIsActiveTrueOrderBySortOrderAscIdAsc();
-        return rows.stream().map(LeadRejectReasonService::toResponse).toList();
+        return rows.stream()
+            .filter(r -> pipelineId == null || r.getPipelineId() == null || pipelineId.equals(r.getPipelineId()))
+            .map(LeadRejectReasonService::toResponse).toList();
     }
 
     @Transactional
@@ -68,6 +77,8 @@ public class LeadRejectReasonService {
                 ? requireSortOrder(request.getSortOrder())
                 : repository.findMaxSortOrder() + 1)
             .isActive(request.getIsActive() == null || request.getIsActive())
+            .pipelineId(request.getPipelineId() != null
+                ? leadStageService.requirePipeline(request.getPipelineId()).id() : null)
             .build());
         return toResponse(saved);
     }
@@ -100,6 +111,14 @@ public class LeadRejectReasonService {
             AuditContext.change("isActive", reason.getIsActive(), request.getIsActive());
             reason.setIsActive(request.getIsActive());
         }
+        if (Boolean.TRUE.equals(request.getClearPipeline())) {
+            AuditContext.change("pipelineId", reason.getPipelineId(), null);
+            reason.setPipelineId(null);
+        } else if (request.getPipelineId() != null) {
+            Long pid = leadStageService.requirePipeline(request.getPipelineId()).id();
+            AuditContext.change("pipelineId", reason.getPipelineId(), pid);
+            reason.setPipelineId(pid);
+        }
         return toResponse(repository.save(reason));
     }
 
@@ -116,6 +135,15 @@ public class LeadRejectReasonService {
      */
     @Transactional(readOnly = true)
     public Resolved resolve(LeadRejectInput input, boolean required) {
+        return resolve(input, required, null);
+    }
+
+    /**
+     * {@link #resolve(LeadRejectInput, boolean)} + V101: sabab boshqa voronkaniki bo'lsa — 400
+     * {@code leadRejectReason.pipelineMismatch} ({@code pipelineId} null — tekshirilmaydi).
+     */
+    @Transactional(readOnly = true)
+    public Resolved resolve(LeadRejectInput input, boolean required, Long pipelineId) {
         LeadRejectInput in = input != null ? input : LeadRejectInput.NONE;
         String comment = trimToNull(in.comment());
         if (comment != null && comment.length() > COMMENT_MAX) {
@@ -131,6 +159,9 @@ public class LeadRejectReasonService {
             .orElseThrow(() -> CodedException.badRequest("leadRejectReason.notFound", in.reasonId()));
         if (!Boolean.TRUE.equals(reason.getIsActive())) {
             throw CodedException.badRequest("leadRejectReason.inactive", reason.getName());
+        }
+        if (pipelineId != null && reason.getPipelineId() != null && !pipelineId.equals(reason.getPipelineId())) {
+            throw CodedException.badRequest("leadRejectReason.pipelineMismatch", reason.getName());
         }
         if (Boolean.TRUE.equals(reason.getRequiresComment()) && comment == null) {
             throw CodedException.badRequest("lead.rejectComment.required", reason.getName());
@@ -178,6 +209,7 @@ public class LeadRejectReasonService {
             .id(r.getId())
             .name(r.getName())
             .requiresComment(r.getRequiresComment())
+            .pipelineId(r.getPipelineId())
             .sortOrder(r.getSortOrder())
             .isActive(r.getIsActive())
             .createdAt(r.getCreatedAt())

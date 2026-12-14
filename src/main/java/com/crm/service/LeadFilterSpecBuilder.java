@@ -106,12 +106,52 @@ public class LeadFilterSpecBuilder {
         rejectReasons(f.getRejectReasons(), parts);
         metaIds(f.getAds(), "metaAdId", parts);
         metaIds(f.getCampaigns(), "metaCampaignId", parts);
+        metaIds(f.getUtmSource(), "utmSource", parts);
+        metaIds(f.getUtmCampaign(), "utmCampaign", parts);
+        metaIds(f.getUtmContent(), "utmContent", parts);
+
+        pipelineOf(f).ifPresent(pid -> parts.add(pipelineSpec(pid)));
 
         Specification<Lead> spec = Specification.where(null);
         for (Specification<Lead> part : parts) {
             spec = spec.and(part);
         }
         return spec.and(scope.toSpec());
+    }
+
+    /** {@code pipelineId=all} — voronka cheklovisiz. */
+    public static final String ALL_PIPELINES = "all";
+
+    /**
+     * Filtr voronkasi (V101): berilmagan — default voronka; {@code all} — cheklovsiz (bo'sh); id yoki kod — shu
+     * voronka (noma'lum — 400 {@code leadPipeline.notFound}). Default voronka hali yo'q bo'lsa — cheklovsiz.
+     */
+    public Optional<Long> pipelineOf(LeadFilter f) {
+        String raw = f != null ? f.getPipelineId() : null;
+        if (isBlank(raw)) {
+            return Optional.ofNullable(leadStageService.defaultPipelineId());
+        }
+        if (ALL_PIPELINES.equalsIgnoreCase(raw.trim())) {
+            return Optional.empty();
+        }
+        return Optional.of(leadStageService.requirePipeline(raw).id());
+    }
+
+    /** Lid shu voronkadami ({@code pipelineId} berilgan bo'lsa — aniq berilgan, default emas). */
+    public boolean pipelineExplicit(LeadFilter f) {
+        return f != null && !isBlank(f.getPipelineId()) && !ALL_PIPELINES.equalsIgnoreCase(f.getPipelineId().trim());
+    }
+
+    /**
+     * Voronka sharti. Default voronka — {@code status NOT IN (boshqa voronkalar kodlari)}: bosqichi o'chirilgan eski
+     * lidlar ham shu yerda qoladi (avvalgi yagona voronka). Boshqasi — {@code status IN (shu voronka kodlari)}.
+     */
+    public Specification<Lead> pipelineSpec(Long pipelineId) {
+        if (Objects.equals(pipelineId, leadStageService.defaultPipelineId())) {
+            List<String> others = List.copyOf(leadStageService.codesOutsidePipeline(pipelineId));
+            return (root, query, cb) -> others.isEmpty() ? cb.conjunction() : cb.not(root.get("status").in(others));
+        }
+        return statusIn(leadStageService.codesOfPipeline(pipelineId));
     }
 
     /**
@@ -223,7 +263,7 @@ public class LeadFilterSpecBuilder {
         });
     }
 
-    /** Meta reklama / kampaniya ID lari (aynan) va/yoki {@code none} — ID si yo'q lidlar (V98). */
+    /** Meta reklama / kampaniya ID lari, UTM qiymatlari (aynan) va/yoki {@code none} — qiymati yo'q lidlar (V98, V101). */
     private void metaIds(List<String> raw, String attribute, List<Specification<Lead>> parts) {
         List<String> values = split(raw);
         if (values.isEmpty()) {

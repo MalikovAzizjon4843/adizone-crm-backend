@@ -134,17 +134,29 @@ public class MetaLeadIngestService {
         // Forma turi lid yaratishni talab qilmasa — shu yerda to'xtaymiz.
         // Xom JSON event qatorida allaqachon saqlangan, ya'ni HR arizasi
         // keyin alohida jadvalga ko'chirilganda hech narsa yo'qolmaydi.
+        Long pipelineId = resolvePipeline(form);
         if (form != null) {
             MetaFormType type = form.getLeadType();
             if (type == MetaFormType.IGNORE) {
                 return new IngestResult(Outcome.SKIPPED, null,
                     "Forma IGNORE deb belgilangan");
             }
-            if (type == MetaFormType.HR) {
-                return new IngestResult(Outcome.SKIPPED, null,
-                    "HR formasi — xom JSON saqlandi, lid yaratilmadi");
+            // V101: HR formasi — vakansiya voronkasiga lid. Forma voronkasi sotuvga kirmaydigan bo'lsa — o'sha;
+            // aks holda HR voronkasi (bor va faol bo'lsa). Hech biri yo'q — avvalgidek o'tkazib yuboriladi.
+            if (type == MetaFormType.HR && leadStageService.pipeline(pipelineId)
+                    .map(LeadStageService.PipelineView::countsInSales).orElse(true)) {
+                Long hr = leadStageService.pipelines().stream()
+                    .filter(p -> p.active() && !p.countsInSales()
+                        && com.crm.entity.LeadPipeline.HR.equals(p.code()))
+                    .map(LeadStageService.PipelineView::id).findFirst().orElse(null);
+                if (hr == null) {
+                    return new IngestResult(Outcome.SKIPPED, null,
+                        "HR formasi — xom JSON saqlandi, lid yaratilmadi");
+                }
+                pipelineId = hr;
             }
         }
+        final Long targetPipeline = pipelineId;
 
         Extracted data = extract(payload, form);
 
@@ -153,8 +165,11 @@ public class MetaLeadIngestService {
         if (data.canonicalPhone() != null) {
             LocalDateTime since = LocalDateTime.now()
                 .minusDays(Math.max(properties.getDuplicateWindowDays(), 1));
+            // V101: dublikat faqat SHU voronkadagi ochiq lid — vakansiya arizasi sotuv lidiga yopishmasin
             List<Lead> recent = leadRepository.findRecentOpenByPhone(
-                data.canonicalPhone(), since, leadStageService.closedCodes());
+                    data.canonicalPhone(), since, leadStageService.closedCodes()).stream()
+                .filter(l -> java.util.Objects.equals(leadStageService.pipelineIdOf(l.getStatus()), targetPipeline))
+                .toList();
             if (!recent.isEmpty()) {
                 Lead target = recent.get(0);
                 if (!dryRun) {
@@ -177,7 +192,7 @@ public class MetaLeadIngestService {
             .phone(data.storedPhone())
             .format(resolveFormat(form, data.format()))
             .source(resolveSource(payload, form))
-            .status(resolveStage(form))
+            .status(resolveStage(form, targetPipeline))
             .notes(data.noteText())
             // Mas'ul shu yerda emas: saqlangandan keyin LeadSettingsService.assignIfUnassigned —
             // meta.task-assignee-user-id, u bo'lmasa leads.default_assignee_user_id. Ikkalasi ham
@@ -416,18 +431,32 @@ public class MetaLeadIngestService {
      * bo'lsa {@code NEW} ga tushadi — istisno tashlanmaydi, chunki
      * sozlamadagi xato tufayli lid yo'qolmasligi kerak.
      */
-    private String resolveStage(MetaLeadForm form) {
+    private String resolveStage(MetaLeadForm form, Long pipelineId) {
+        String fallback = leadStageService.firstStageOf(pipelineId).orElse(Lead.DEFAULT_STATUS);
         String code = form != null ? form.getDefaultStageCode() : null;
         if (code == null || code.isBlank()) {
-            return Lead.DEFAULT_STATUS;
+            return fallback;
         }
         try {
-            return leadStageService.requireActiveCode(code);
+            String active = leadStageService.requireActiveCode(code);
+            // V101: sozlamadagi bosqich forma voronkasidan bo'lmasa — voronkaning birinchi bosqichi
+            if (!java.util.Objects.equals(leadStageService.pipelineIdOf(active), pipelineId)) {
+                log.warn("Meta: forma {} dagi bosqich '{}' boshqa voronkada, lid {} da yaratiladi",
+                    form.getFormId(), code, fallback);
+                return fallback;
+            }
+            return active;
         } catch (RuntimeException e) {
             log.warn("Meta: forma {} dagi bosqich '{}' yaroqsiz ({}), lid {} da yaratiladi",
-                form.getFormId(), code, e.getMessage(), Lead.DEFAULT_STATUS);
-            return Lead.DEFAULT_STATUS;
+                form.getFormId(), code, e.getMessage(), fallback);
+            return fallback;
         }
+    }
+
+    /** Forma voronkasi (V101): sozlanmagan yoki o'chirilgan — default voronka. */
+    private Long resolvePipeline(MetaLeadForm form) {
+        Long id = form != null ? form.getPipelineId() : null;
+        return id != null && leadStageService.pipeline(id).isPresent() ? id : leadStageService.defaultPipelineId();
     }
 
     /**

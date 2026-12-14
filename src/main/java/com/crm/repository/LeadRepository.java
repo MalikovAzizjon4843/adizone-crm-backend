@@ -98,6 +98,16 @@ public interface LeadRepository extends JpaRepository<Lead, Long>, JpaSpecificat
         @Param("from") LocalDateTime from,
         @Param("to") LocalDateTime to);
 
+    /**
+     * Davrda yaratilgan lidlar, {@code excluded} bosqichlaridan tashqari (V101: sotuvga kirmaydigan voronkalar —
+     * {@code LeadStageService.nonSalesCodes()}). Bo'sh to'plam o'rniga sentinel ({@code "__NONE__"}) bering.
+     */
+    @Query("SELECT COUNT(l) FROM Lead l WHERE l.createdAt >= :from AND l.createdAt <= :to AND l.status NOT IN :excluded")
+    long countByCreatedAtBetweenExcluding(
+        @Param("from") LocalDateTime from,
+        @Param("to") LocalDateTime to,
+        @Param("excluded") java.util.Collection<String> excluded);
+
     long countByConvertedTrue();
 
     long countByAssignedUserIsNull();
@@ -171,12 +181,14 @@ public interface LeadRepository extends JpaRepository<Lead, Long>, JpaSpecificat
         WHERE l.assignedUser IS NOT NULL
           AND COALESCE(l.assignedAt, l.createdAt) >= :from
           AND COALESCE(l.assignedAt, l.createdAt) < :toExclusive
+          AND l.status NOT IN :excluded
         GROUP BY l.assignedUser.id
         """)
     List<Object[]> countAssignedAndConvertedGroupedByUser(
         @Param("from") java.time.LocalDateTime from,
         @Param("toExclusive") java.time.LocalDateTime toExclusive,
-        @Param("convertedCodes") java.util.Collection<String> convertedCodes);
+        @Param("convertedCodes") java.util.Collection<String> convertedCodes,
+        @Param("excluded") java.util.Collection<String> excluded);
 
     @Query("""
         SELECT COUNT(l) FROM Lead l
@@ -184,12 +196,14 @@ public interface LeadRepository extends JpaRepository<Lead, Long>, JpaSpecificat
           AND (l.status IN :convertedCodes OR l.converted = true)
           AND COALESCE(l.assignedAt, l.createdAt) >= :from
           AND COALESCE(l.assignedAt, l.createdAt) < :toExclusive
+          AND l.status NOT IN :excluded
         """)
     long countConvertedByUserInRange(
         @Param("userId") Long userId,
         @Param("from") java.time.LocalDateTime from,
         @Param("toExclusive") java.time.LocalDateTime toExclusive,
-        @Param("convertedCodes") java.util.Collection<String> convertedCodes);
+        @Param("convertedCodes") java.util.Collection<String> convertedCodes,
+        @Param("excluded") java.util.Collection<String> excluded);
 
     /**
      * Ochiq vazifasi yo'q, yopilmagan lidlar soni — amoCRM'dagi "Без задач".

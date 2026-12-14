@@ -23,6 +23,15 @@ public class MetaFormSettingsRequest {
     @Size(max = 50)
     private String defaultStageCode;
 
+    /**
+     * Voronka ({@code lead_pipelines.id}, V101): yangi lid shu voronkaning birinchi bosqichiga tushadi. null — tegilmaydi;
+     * standartga (Sotuv) qaytarish — {@code clearPipeline = true}.
+     */
+    private Long pipelineId;
+
+    /** true — voronkani tozalash (default voronka). */
+    private Boolean clearPipeline;
+
     /** ONLINE | OFFLINE; bo'sh matn — tozalash (FORMAT javobi tanilmasa lid formati null). */
     @Size(max = 20)
     private String defaultStudyFormat;

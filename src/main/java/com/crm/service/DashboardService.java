@@ -41,7 +41,9 @@ public class DashboardService {
 
         DashboardStatsDto dto = new DashboardStatsDto();
 
-        dto.setNewOrders(leadRepository.countByCreatedAtBetween(from, to));
+        // V101: vakansiya (HR) voronkasi lidlari "yangi buyurtma" ga kirmaydi
+        dto.setNewOrders(leadRepository.countByCreatedAtBetweenExcluding(from, to,
+            leadStageService.nonSalesCodesForQuery()));
         dto.setFirstLessonStudents(
             studentGroupRepository.countDistinctByFirstLessonDateBetween(monthStart, now));
         dto.setNewStudents(studentRepository.countByCreatedAtBetween(from, to));

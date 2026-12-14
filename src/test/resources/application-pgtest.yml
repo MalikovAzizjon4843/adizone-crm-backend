@@ -81,6 +81,7 @@ spring:
         - classpath:db/migration/V97__student_group_planned_end.sql
         - classpath:db/migration/V98__meta_ad_attribution.sql
         - classpath:db/migration/V99__audit_http_layer.sql
+        - classpath:db/migration/V101__lead_pipelines_utm.sql
         - classpath:pgtest-schema.sql
 
 app:

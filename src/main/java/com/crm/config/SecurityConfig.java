@@ -184,6 +184,9 @@ public class SecurityConfig {
                 // Xodimlar samaradorligi: SALES_HEAD — faqat role=SALES (controller tekshiradi), phase6 §2
                 .requestMatchers(HttpMethod.GET, "/api/analytics/staff")
                     .hasAnyRole("SUPER_ADMIN", "ADMIN", "SALES_HEAD")
+                // Sayt UTM hisoboti (V101) — marketing / sotuv rahbari ham
+                .requestMatchers(HttpMethod.GET, "/api/analytics/leads-by-utm")
+                    .hasAnyRole("SUPER_ADMIN", "ADMIN", "SALES_HEAD")
                 .requestMatchers("/api/analytics/**")
                     .hasAnyRole("SUPER_ADMIN", "ADMIN")
                 // To'lov / oylik / kassa yozuvini tahrirlash va bekor qilish — faqat SA (umumiy qoidalardan OLDIN)
@@ -245,6 +248,12 @@ public class SecurityConfig {
                 // filtrlar nomlarni shu yerdan oladi. Yozish controllerdagi
                 // metod darajasidagi @PreAuthorize bilan cheklangan.
                 .requestMatchers("/api/lead-stages/**").hasAnyRole(STAFF_ROLES)
+                // Voronkalar (V101): o'qish — lid rollari (visible_roles servisda), yozish — @PreAuthorize (SA, A)
+                .requestMatchers("/api/lead-pipelines", "/api/lead-pipelines/**")
+                    .hasAnyRole("SUPER_ADMIN", "ADMIN", "SALES_HEAD", "SALES_MANAGER")
+                // UTM havolalar (V101)
+                .requestMatchers("/api/utm-links", "/api/utm-links/**")
+                    .hasAnyRole("SUPER_ADMIN", "ADMIN", "SALES_HEAD")
                 .requestMatchers("/api/promotions/**")
                     .hasAnyRole("SUPER_ADMIN", "ADMIN")
                 .requestMatchers("/api/parents/**")

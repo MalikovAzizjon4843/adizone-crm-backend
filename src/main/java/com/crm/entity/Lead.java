@@ -163,6 +163,37 @@ public class Lead {
     @Column(name = "meta_attributed_at")
     private LocalDateTime metaAttributedAt;
 
+    // ── Sayt UTM atributsiyasi (V101, POST /api/leads/public) — boshqa kanallarda null ──
+    @Column(name = "utm_source", length = 255)
+    private String utmSource;
+
+    @Column(name = "utm_medium", length = 255)
+    private String utmMedium;
+
+    @Column(name = "utm_campaign", length = 255)
+    private String utmCampaign;
+
+    /** Kreativ nomi ({@code utm_links.utm_content}). */
+    @Column(name = "utm_content", length = 255)
+    private String utmContent;
+
+    @Column(name = "utm_term", length = 255)
+    private String utmTerm;
+
+    /** {@code fbclid} / {@code gclid} / {@code yclid} ... — reklama tizimi klik identifikatori. */
+    @Column(name = "click_id", length = 255)
+    private String clickId;
+
+    @Column(name = "landing_url", length = 2048)
+    private String landingUrl;
+
+    @Column(name = "referrer", length = 2048)
+    private String referrer;
+
+    /** Tashrifchi saytga BIRINCHI kirgan vaqt (sayt cookie / localStorage dan), Toshkent vaqti. */
+    @Column(name = "first_seen_at")
+    private LocalDateTime firstSeenAt;
+
     // ── Direktor dashboardi voronkasi (director-dashboard §1.1, G2): birinchi kirish, write-once ──
     @Column(name = "contacted_at")
     private LocalDateTime contactedAt;

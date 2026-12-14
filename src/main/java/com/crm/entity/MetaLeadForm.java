@@ -87,6 +87,13 @@ public class MetaLeadForm {
     private String defaultStageCode;
 
     /**
+     * Lid qaysi voronkaga tushadi ({@code lead_pipelines.id}, V101). null — default (Sotuv) voronka. Yangi lid shu
+     * voronkaning birinchi bosqichiga tushadi ({@link #defaultStageCode} shu voronkada bo'lsa — u).
+     */
+    @Column(name = "pipeline_id")
+    private Long pipelineId;
+
+    /**
      * {@code ONLINE} | {@code OFFLINE} | null — admin aniq tanlagan standart: FORMAT savoli javobi tanilmasa yoki savol
      * bo'lmasa {@code Lead.format} ga tushadi (UNMAPPED formada ishlatilmaydi). null — lid formati null ("aniqlanmagan").
      */

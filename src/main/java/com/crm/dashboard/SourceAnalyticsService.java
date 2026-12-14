@@ -7,12 +7,14 @@ import com.crm.dashboard.AnalyticsDtos.SourceRow;
 import com.crm.dashboard.AnalyticsDtos.StudentSourceRow;
 import com.crm.dashboard.AnalyticsDtos.StudentsBySource;
 import com.crm.dto.response.MetaAdDtos;
+import com.crm.dto.response.UtmDtos;
 import com.crm.entity.Lead;
 import com.crm.entity.MetaAd;
 import com.crm.entity.MetaLeadForm;
 import com.crm.entity.Student;
 import com.crm.entity.enums.PaymentStatus;
 import com.crm.exception.CodedException;
+import com.crm.service.LeadStageService;
 import com.crm.util.SourceCatalog;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -54,9 +56,22 @@ public class SourceAnalyticsService {
     private final DashboardQueries queries;
     private final Messages messages;
     private final Clock billingClock;
+    private final LeadStageService leadStageService;
+
+    /** Ixtiyoriy {@code pipelineId} (id yoki kod): bo'sh — sotuv voronkalari ({@code counts_in_sales}); aks holda shu voronka. */
+    private Long pipelineOf(String raw) {
+        return raw == null || raw.isBlank() ? null : leadStageService.requirePipeline(raw.trim()).id();
+    }
 
     @Transactional(readOnly = true)
     public SourceReport sources(LocalDate from, LocalDate to, String groupBy, Boolean includeImported) {
+        return sources(from, to, groupBy, includeImported, null);
+    }
+
+    /** {@link #sources(LocalDate, LocalDate, String, Boolean)} + ixtiyoriy voronka (V101; standart — sotuv voronkalari). */
+    @Transactional(readOnly = true)
+    public SourceReport sources(LocalDate from, LocalDate to, String groupBy, Boolean includeImported,
+                                String pipelineId) {
         LocalDate today = LocalDate.now(billingClock);
         LocalDate f = from != null ? from : (to != null ? to : today).withDayOfMonth(1);
         LocalDate t = to != null ? to : (f.isAfter(today) ? f : today);
@@ -65,8 +80,9 @@ public class SourceAnalyticsService {
         }
         SourceGroupBy g = parseGroupBy(groupBy);
         boolean withImported = Boolean.TRUE.equals(includeImported);
+        Long pipeline = pipelineOf(pipelineId);
 
-        List<Lead> cohort = queries.leadsCreated(f.atStartOfDay(), t.plusDays(1).atStartOfDay()).stream()
+        List<Lead> cohort = queries.leadsCreated(f.atStartOfDay(), t.plusDays(1).atStartOfDay(), pipeline).stream()
             .filter(l -> withImported || l.getImportBatch() == null)
             .toList();
         Map<Long, Student> students = queries.studentsByLead(cohort.stream().map(Lead::getId).toList());
@@ -109,13 +125,20 @@ public class SourceAnalyticsService {
      */
     @Transactional(readOnly = true)
     public MetaAdDtos.AdReport leadsByAd(LocalDate from, LocalDate to) {
+        return leadsByAd(from, to, null);
+    }
+
+    /** {@link #leadsByAd(LocalDate, LocalDate)} + ixtiyoriy voronka (V101; standart — sotuv voronkalari). */
+    @Transactional(readOnly = true)
+    public MetaAdDtos.AdReport leadsByAd(LocalDate from, LocalDate to, String pipelineId) {
         LocalDate today = LocalDate.now(billingClock);
         LocalDate f = from != null ? from : (to != null ? to : today).withDayOfMonth(1);
         LocalDate t = to != null ? to : (f.isAfter(today) ? f : today);
         if (t.isBefore(f) || ChronoUnit.DAYS.between(f, t) + 1 > DashboardPeriod.MAX_CUSTOM_DAYS) {
             throw CodedException.badRequest("analytics.period.invalid", DashboardPeriod.MAX_CUSTOM_DAYS);
         }
-        List<Lead> cohort = queries.leadsCreated(f.atStartOfDay(), t.plusDays(1).atStartOfDay()).stream()
+        Long pipeline = pipelineOf(pipelineId);
+        List<Lead> cohort = queries.leadsCreated(f.atStartOfDay(), t.plusDays(1).atStartOfDay(), pipeline).stream()
             .filter(l -> l.getMetaLeadgenId() != null && !l.getMetaLeadgenId().isBlank())
             .toList();
         Map<Long, Student> students = queries.studentsByLead(cohort.stream().map(Lead::getId).toList());
@@ -161,6 +184,104 @@ public class SourceAnalyticsService {
             .thenComparing(MetaAdDtos.AdRow::key));
         return new MetaAdDtos.AdReport(f, t,
             adRow("TOTAL", total, null, null, null, null, null), rows);
+    }
+
+    /** leads-by-utm guruhlash. */
+    public enum UtmGroupBy { CAMPAIGN, CONTENT, SOURCE }
+
+    /** UTM siz qator kaliti. */
+    public static final String UTM_NONE = "NONE";
+
+    /**
+     * Sayt UTM atributsiyasi (V101) — {@code GET /api/analytics/leads-by-utm}. Kogorta: davrda yaratilgan lidlar
+     * (davr qoidasi {@link #sources} bilan bir xil, importlar chiqariladi), Meta lid-formalaridan kelmagan
+     * ({@code meta_leadgen_id} yo'q) va (a) UTM si bor YOKI (b) manbasi {@code WEBSITE}. Guruhlash:
+     * {@code campaign} (standart) — {@code utm_campaign}; {@code content} — {@code utm_content} (kreativ);
+     * {@code source} — {@code utm_source}. Qiymat katta-kichik harfga sezgir emas (kalit — kichik harf, ko'rinish —
+     * birinchi uchragani). UTM siz sayt lidlari — {@code NONE} qatori, oxirida. Ko'rsatkichlar leads-by-ad bilan bir xil:
+     * lidlar, o'quvchiga aylangan, to'lagan (PAID, cash &gt; 0), tushum, konversiya %. Standart — faqat
+     * {@code counts_in_sales} voronkalar; {@code pipelineId} — aniq voronka.
+     */
+    @Transactional(readOnly = true)
+    public UtmDtos.UtmReport leadsByUtm(LocalDate from, LocalDate to, String groupBy, String pipelineId) {
+        LocalDate today = LocalDate.now(billingClock);
+        LocalDate f = from != null ? from : (to != null ? to : today).withDayOfMonth(1);
+        LocalDate t = to != null ? to : (f.isAfter(today) ? f : today);
+        if (t.isBefore(f) || ChronoUnit.DAYS.between(f, t) + 1 > DashboardPeriod.MAX_CUSTOM_DAYS) {
+            throw CodedException.badRequest("analytics.period.invalid", DashboardPeriod.MAX_CUSTOM_DAYS);
+        }
+        UtmGroupBy g = parseUtmGroupBy(groupBy);
+        Long pipeline = pipelineOf(pipelineId);
+        List<Lead> cohort = queries.leadsCreated(f.atStartOfDay(), t.plusDays(1).atStartOfDay(), pipeline).stream()
+            .filter(l -> l.getImportBatch() == null)
+            .filter(l -> l.getMetaLeadgenId() == null || l.getMetaLeadgenId().isBlank())
+            .filter(l -> hasUtm(l) || "WEBSITE".equalsIgnoreCase(trimToNull(l.getSource())))
+            .toList();
+        Map<Long, Student> students = queries.studentsByLead(cohort.stream().map(Lead::getId).toList());
+        java.util.Set<Long> payers = new java.util.HashSet<>();
+        Map<Long, BigDecimal> revenueByStudent = new HashMap<>();
+        loadPayments(students.values().stream().map(Student::getId).toList(), today, payers, revenueByStudent);
+
+        Map<String, Acc> byKey = new LinkedHashMap<>();
+        Map<String, String[]> display = new HashMap<>();
+        Acc total = new Acc();
+        for (Lead l : cohort) {
+            String value = trimToNull(switch (g) {
+                case CAMPAIGN -> l.getUtmCampaign();
+                case CONTENT -> l.getUtmContent();
+                case SOURCE -> l.getUtmSource();
+            });
+            String key = value != null ? value.toLowerCase(Locale.ROOT) : UTM_NONE;
+            Student s = students.get(l.getId());
+            boolean converted = s != null || l.getConvertedAt() != null;
+            boolean paid = s != null && payers.contains(s.getId());
+            BigDecimal revenue = s != null ? revenueByStudent.getOrDefault(s.getId(), BigDecimal.ZERO) : BigDecimal.ZERO;
+            byKey.computeIfAbsent(key, k -> new Acc()).add(l.getVisitedAt() != null, converted, paid, revenue);
+            total.add(l.getVisitedAt() != null, converted, paid, revenue);
+            String[] shown = display.computeIfAbsent(key, k -> new String[] {value, null, null});
+            if (shown[1] == null) {
+                shown[1] = trimToNull(l.getUtmSource());
+            }
+            if (shown[2] == null) {
+                shown[2] = trimToNull(l.getUtmCampaign());
+            }
+        }
+        List<UtmDtos.UtmRow> rows = new ArrayList<>();
+        byKey.forEach((key, acc) -> {
+            String[] shown = display.get(key);
+            rows.add(utmRow(UTM_NONE.equals(key) ? UTM_NONE : shown[0], shown[1], shown[2], acc));
+        });
+        rows.sort(Comparator.comparing((UtmDtos.UtmRow r) -> UTM_NONE.equals(r.key()))
+            .thenComparing(Comparator.comparingLong(UtmDtos.UtmRow::leads).reversed())
+            .thenComparing(UtmDtos.UtmRow::key, String.CASE_INSENSITIVE_ORDER));
+        return new UtmDtos.UtmReport(f, t, g.name().toLowerCase(Locale.ROOT), pipeline,
+            utmRow("TOTAL", null, null, total), rows);
+    }
+
+    private static UtmDtos.UtmRow utmRow(String key, String source, String campaign, Acc acc) {
+        return new UtmDtos.UtmRow(key, source, campaign, acc.leads, acc.converted, acc.firstPayments, acc.revenue,
+            Ratios.percent(acc.converted, acc.leads), Ratios.percent(acc.firstPayments, acc.leads));
+    }
+
+    private static boolean hasUtm(Lead l) {
+        return trimToNull(l.getUtmSource()) != null || trimToNull(l.getUtmMedium()) != null
+            || trimToNull(l.getUtmCampaign()) != null || trimToNull(l.getUtmContent()) != null
+            || trimToNull(l.getUtmTerm()) != null;
+    }
+
+    private static String trimToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
+    }
+
+    private static UtmGroupBy parseUtmGroupBy(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return UtmGroupBy.CAMPAIGN;
+        }
+        try {
+            return UtmGroupBy.valueOf(raw.trim().toUpperCase(Locale.ROOT));
+        } catch (IllegalArgumentException e) {
+            throw CodedException.badRequest("analytics.utm.groupBy.invalid", raw);
+        }
     }
 
     private static MetaAdDtos.AdRow adRow(String key, Acc acc, String adName, String adsetName,

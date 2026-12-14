@@ -53,6 +53,7 @@ import com.crm.notification.NotificationType;
 import com.crm.repository.StudentRepository;
 import com.crm.repository.UserRepository;
 import com.crm.util.SourceCatalog;
+import com.crm.util.UtmUrls;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.criteria.CriteriaBuilder;
 import jakarta.persistence.criteria.CriteriaQuery;
@@ -132,6 +133,7 @@ public class LeadService {
         entityId = "#result.id",
         label = "#result.fullName")
     public LeadResponse createLead(LeadRequest request) {
+        Utm utm = Utm.of(request);
         Lead lead = Lead.builder()
                 .fullName(request.getFullName())
                 .phone(request.getPhone())
@@ -148,12 +150,75 @@ public class LeadService {
                 .notes(request.getNotes())
                 .status(Lead.DEFAULT_STATUS)
                 .converted(false)
+                .utmSource(utm.source())
+                .utmMedium(utm.medium())
+                .utmCampaign(utm.campaign())
+                .utmContent(utm.content())
+                .utmTerm(utm.term())
+                .clickId(utm.clickId())
+                .landingUrl(utm.landingUrl())
+                .referrer(utm.referrer())
+                .firstSeenAt(utm.firstSeenAt())
                 .build();
         Lead saved = leadRepository.save(lead);
+        // Sirsiz log: ism / telefon / to'liq URL (klik ID, shaxsiy parametrlar) yozilmaydi
+        log.info("Sayt lidi #{}: utm_source={}, utm_campaign={}, utm_content={}, landing={}, clickId={}",
+                saved.getId(), utm.source(), utm.campaign(), utm.content(), UtmUrls.hostOf(utm.landingUrl()),
+                utm.clickId() != null ? "bor" : "yo'q");
         // Standart mas'ul (sozlama bo'lsa) va vazifa majburiyligi (V79): ochiq forma bloklanmaydi
         leadSettingsService.assignIfUnassigned(saved, null);
         taskService.createInitialTaskIfRequired(saved, null);
         return toResponse(saved);
+    }
+
+    /**
+     * Sayt formasining UTM qiymatlari (V101) — tozalangan. Aniq berilmagan UTM / klik ID {@code landingUrl} so'rov
+     * qatoridan olinadi; {@code landingUrl} faqat http(s) (aks holda 400 {@code lead.utm.urlInvalid}), yaroqsiz
+     * {@code referrer} esa jimgina tashlanadi.
+     */
+    record Utm(String source, String medium, String campaign, String content, String term, String clickId,
+               String landingUrl, String referrer, LocalDateTime firstSeenAt) {
+
+        static Utm of(LeadRequest r) {
+            String landing = UtmUrls.httpUrlOrNull(r.getLandingUrl(), "lead.utm.urlInvalid");
+            // Referrer brauzerdan keladi (android-app://, about:blank ...) — yaroqsizi lidni yo'qotmasin: tashlanadi
+            String referrer;
+            try {
+                referrer = UtmUrls.httpUrlOrNull(r.getReferrer(), "lead.utm.urlInvalid");
+            } catch (com.crm.exception.CodedException e) {
+                referrer = null;
+            }
+            Map<String, String> q = UtmUrls.queryParams(landing);
+            int max = LeadRequest.UTM_MAX;
+            String clickId = UtmUrls.clean(r.getClickId(), max);
+            if (clickId == null) {
+                clickId = UtmUrls.clean(r.getFbclid(), max);
+            }
+            if (clickId == null) {
+                clickId = UtmUrls.clean(r.getGclid(), max);
+            }
+            if (clickId == null) {
+                for (String key : UtmUrls.CLICK_ID_KEYS) {
+                    clickId = UtmUrls.clean(q.get(key), max);
+                    if (clickId != null) {
+                        break;
+                    }
+                }
+            }
+            return new Utm(
+                    firstNonNull(UtmUrls.clean(r.getUtmSource(), max), UtmUrls.clean(q.get("utm_source"), max)),
+                    firstNonNull(UtmUrls.clean(r.getUtmMedium(), max), UtmUrls.clean(q.get("utm_medium"), max)),
+                    firstNonNull(UtmUrls.clean(r.getUtmCampaign(), max), UtmUrls.clean(q.get("utm_campaign"), max)),
+                    firstNonNull(UtmUrls.clean(r.getUtmContent(), max), UtmUrls.clean(q.get("utm_content"), max)),
+                    firstNonNull(UtmUrls.clean(r.getUtmTerm(), max), UtmUrls.clean(q.get("utm_term"), max)),
+                    clickId, landing, referrer,
+                    UtmUrls.parseFirstSeen(r.getFirstSeenAt(), java.time.ZoneId.systemDefault(), LocalDateTime.now(),
+                            "lead.utm.firstSeenAtInvalid"));
+        }
+
+        private static String firstNonNull(String a, String b) {
+            return a != null ? a : b;
+        }
     }
 
     /**
@@ -175,13 +240,14 @@ public class LeadService {
         User current = leadAccessService.getCurrentUserOrThrow();
         Optional<Long> scope = leadAccessService.resolveOperatorScope();
         User assignee = resolveLeadAssignee(request.getAssignedUserId(), current, scope);
-        String initialStatus = request.getStatus() != null && !request.getStatus().isBlank()
-                ? leadStageService.requireActiveCode(request.getStatus())
-                : Lead.DEFAULT_STATUS;
+        String initialStatus = initialStatus(request);
+        // V101: rolga ko'rinmaydigan voronkaga lid yaratib bo'lmaydi
+        leadAccessService.assertCanUseStage(initialStatus);
         // Kanbanning "Rad etildi" ustuniga tez qo'shish ham rad etish — sabab majburiy (V95)
         LeadRejectReasonService.Resolved rejection = leadStageService.isRejected(initialStatus)
                 ? leadRejectReasonService.resolve(
-                        LeadRejectInput.of(request.getRejectReasonId(), request.getRejectComment()), true)
+                        LeadRejectInput.of(request.getRejectReasonId(), request.getRejectComment()), true,
+                        leadStageService.pipelineIdOf(initialStatus))
                 : null;
 
         Lead lead = Lead.builder()
@@ -212,6 +278,28 @@ public class LeadService {
         leadSettingsService.assignIfUnassigned(saved, null);
         taskService.createInitialTaskIfRequired(saved, null);
         return toResponse(saved);
+    }
+
+    /**
+     * Tez qo'shish bosqichi: {@code status} (faol) yoki {@code pipelineId} voronkasining birinchi bosqichi, ikkalasi
+     * ham yo'q — NEW. Ikkalasi berilsa — bosqich shu voronkada bo'lishi shart.
+     */
+    private String initialStatus(LeadCreateRequest request) {
+        Long pipelineId = request.getPipelineId() != null
+                ? leadAccessService.requireVisiblePipeline(request.getPipelineId()).id()
+                : null;
+        if (request.getStatus() != null && !request.getStatus().isBlank()) {
+            String code = leadStageService.requireActiveCode(request.getStatus());
+            if (pipelineId != null && !pipelineId.equals(leadStageService.pipelineIdOf(code))) {
+                throw CodedException.badRequest("lead.pipeline.stageMismatch", code);
+            }
+            return code;
+        }
+        if (pipelineId == null) {
+            return Lead.DEFAULT_STATUS;
+        }
+        return leadStageService.firstStageOf(pipelineId)
+                .orElseThrow(() -> CodedException.badRequest("leadPipeline.noStages", pipelineId));
     }
 
     /**
@@ -301,11 +389,19 @@ public class LeadService {
     @Transactional(readOnly = true)
     public PageResponse<LeadResponse> getAll(int page, int size, LeadFilter filter) {
         LeadScope scope = leadAccessService.currentScope();
+        requireVisiblePipeline(filter);
         int safeSize = Math.min(Math.max(size, 1), 100);
         int safePage = Math.max(page, 0);
         Pageable pageable = PageRequest.of(safePage, safeSize, Sort.by("createdAt").descending());
         Page<Lead> leads = leadRepository.findAll(leadFilterSpecBuilder.build(filter, scope), pageable);
         return toPageResponse(leads);
+    }
+
+    /** Aniq berilgan {@code pipelineId} rolga ko'rinmasa — 404 {@code leadPipeline.notFound} (V101). */
+    private void requireVisiblePipeline(LeadFilter filter) {
+        if (leadFilterSpecBuilder.pipelineExplicit(filter)) {
+            leadFilterSpecBuilder.pipelineOf(filter).ifPresent(leadAccessService::requireVisiblePipeline);
+        }
     }
 
     @Transactional(readOnly = true)
@@ -475,6 +571,10 @@ public class LeadService {
 
         String newStatus = leadStageService.requireActiveCode(status);
         String oldStatus = lead.getStatus();
+        // V101: boshqa voronkaga ko'chirish = shu voronka bosqichiga o'tkazish. Manzil voronkasi rolga ko'rinmasa — 403
+        leadAccessService.assertCanUseStage(newStatus);
+        Long oldPipeline = leadStageService.pipelineIdOf(oldStatus);
+        Long newPipeline = leadStageService.pipelineIdOf(newStatus);
 
         // Konvert bosqichi — natija, operator qo'yadigan belgi emas. Unga
         // faqat convertToStudent() orqali, o'quvchi haqiqatan yaratilgandan
@@ -500,7 +600,7 @@ public class LeadService {
         LeadRejectInput rejectInput = reject != null ? reject : LeadRejectInput.NONE;
         LeadRejectReasonService.Resolved rejection = null;
         if (toRejected && (entering || rejectInput.hasReason())) {
-            rejection = leadRejectReasonService.resolve(rejectInput, rejectReasonRequired && entering);
+            rejection = leadRejectReasonService.resolve(rejectInput, rejectReasonRequired && entering, newPipeline);
         }
 
         if (amount != null) {
@@ -535,6 +635,11 @@ public class LeadService {
         // Bir xil bosqichga qayta o'tish tarixni ham, auditni ham to'ldirmasin
         if (!newStatus.equals(oldStatus)) {
             AuditContext.change("status", oldStatus, newStatus);
+            if (!java.util.Objects.equals(oldPipeline, newPipeline)) {
+                AuditContext.change("pipeline", pipelineCode(oldPipeline), pipelineCode(newPipeline));
+                AuditContext.summary("Lid voronkasi: " + pipelineCode(oldPipeline) + " → " + pipelineCode(newPipeline)
+                        + " (" + newStatus + ")");
+            }
             recordStatusChange(lead, oldStatus, newStatus, null,
                 rejection != null ? rejection.reason() : null, rejection != null ? rejection.comment() : null);
             // nextTask (berilgan bo'lsa) pastda — bekor qilishdan KEYIN yaratiladi
@@ -553,6 +658,11 @@ public class LeadService {
             taskService.createNextTask(saved, nextTask);
         }
         return toResponse(saved);
+    }
+
+    private String pipelineCode(Long pipelineId) {
+        return leadStageService.pipeline(pipelineId).map(LeadStageService.PipelineView::code)
+                .orElse(pipelineId != null ? String.valueOf(pipelineId) : null);
     }
 
     /** Lidga joriy rad etish sababi va izohini yozadi (audit bilan). */
@@ -814,6 +924,10 @@ public class LeadService {
                 || lead.getStudent() != null) {
             throw new BadRequestException("Bu lid allaqachon o'quvchiga aylantirilgan");
         }
+        // V101: o'quvchiga faqat sotuv voronkasidagi lid aylanadi (HR nomzodi — o'quvchi emas)
+        if (!leadStageService.countsInSales(lead.getStatus())) {
+            throw CodedException.badRequest("lead.pipeline.convertNotAllowed");
+        }
 
         LeadConvertRequest body = request != null ? request : new LeadConvertRequest();
 
@@ -942,12 +1056,20 @@ public class LeadService {
     public LeadKanbanStatsResponse getKanbanStats(LeadFilter filter) {
         LeadScope scope = leadAccessService.currentScope();
         LeadFilter f = filter != null ? filter : new LeadFilter();
+        requireVisiblePipeline(f);
         Specification<Lead> spec = leadFilterSpecBuilder.build(f, scope);
         java.util.Optional<Set<String>> onlyStages = leadFilterSpecBuilder.stageRestriction(f);
+        // V101: ustunlar — faqat tanlangan (standart: default) voronka bosqichlari
+        java.util.Optional<Long> pipeline = leadFilterSpecBuilder.pipelineOf(f);
+        java.util.function.Predicate<String> inPipeline = code -> pipeline.isEmpty()
+            || pipeline.get().equals(leadStageService.pipelineIdOf(code));
 
         List<Object[]> rows;
-        if (isUnfiltered(f) && !scope.isRestricted()) {
-            rows = leadRepository.countKanbanGrouped();
+        if (isUnfiltered(f) && !scope.isRestricted() && !scope.hidesPipelines()) {
+            // Tez yo'l: bitta GROUP BY, voronka — qatorlar bo'yicha (status → voronka keshdan)
+            rows = leadRepository.countKanbanGrouped().stream()
+                .filter(row -> row[0] == null || inPipeline.test(row[0].toString()))
+                .toList();
         } else {
             rows = countKanbanGrouped(spec);
         }
@@ -956,6 +1078,8 @@ public class LeadService {
         Map<String, Long> counts = new LinkedHashMap<>();
         Map<String, BigDecimal> amounts = new LinkedHashMap<>();
         leadStageService.orderedCodes().stream()
+            .filter(inPipeline)
+            .filter(code -> scope.permitsStatus(code))
             .filter(code -> onlyStages.isEmpty() || onlyStages.get().contains(code))
             .forEach(code -> {
                 counts.put(code, 0L);
@@ -986,6 +1110,7 @@ public class LeadService {
                 .build()));
 
         return LeadKanbanStatsResponse.builder()
+                .pipelineId(pipeline.orElse(null))
                 .columns(columns)
                 .unassigned(LeadKanbanColumnDto.builder()
                         .count(unassignedCount)
@@ -994,9 +1119,11 @@ public class LeadService {
                 .build();
     }
 
-    /** Filtr umuman berilmagan — kanban tez yo'l (JPQL guruhlash) ishlatiladi. */
+    /** Filtr umuman berilmagan (voronkadan tashqari) — kanban tez yo'l (JPQL guruhlash) ishlatiladi. */
     private static boolean isUnfiltered(LeadFilter f) {
-        return f.equals(new LeadFilter());
+        LeadFilter empty = new LeadFilter();
+        empty.setPipelineId(f.getPipelineId());
+        return f.equals(empty);
     }
 
     private static long toCount(Object value) {
@@ -1053,12 +1180,37 @@ public class LeadService {
 
     @Transactional(readOnly = true)
     public LeadStatsResponse getStats() {
+        return getStats(null);
+    }
+
+    /**
+     * {@code /api/leads/stats} — V101: tanlangan voronka bo'yicha (standart — default; {@code all} — hammasi).
+     * Voronka filtri {@link LeadFilterSpecBuilder#pipelineSpec} bilan bir xil.
+     */
+    @Transactional(readOnly = true)
+    public LeadStatsResponse getStats(String pipelineId) {
+        LeadFilter pf = new LeadFilter();
+        pf.setPipelineId(pipelineId);
+        java.util.Optional<Long> pipeline = leadFilterSpecBuilder.pipelineOf(pf);
+        if (leadFilterSpecBuilder.pipelineExplicit(pf)) {
+            pipeline.ifPresent(leadAccessService::requireVisiblePipeline);
+        }
+        Specification<Lead> ps = pipeline.map(leadFilterSpecBuilder::pipelineSpec)
+            .orElse((root, query, cb) -> cb.conjunction());
+        java.util.function.Predicate<String> inPipeline = code -> pipeline.isEmpty()
+            || pipeline.get().equals(leadStageService.pipelineIdOf(code));
+
         Set<String> convertedCodes = leadStageService.convertedCodes();
-        String rejectedCode = leadStageService.rejectedCode();
+        Long rejectedPipeline = pipeline.orElse(leadStageService.defaultPipelineId());
+        String rejectedCode = leadStageService.rejectedCodes().stream()
+            .filter(c -> java.util.Objects.equals(leadStageService.pipelineIdOf(c), rejectedPipeline))
+            .findFirst().orElse(null);
 
         Map<String, Long> byStatus = new LinkedHashMap<>();
-        leadStageService.orderedCodes().forEach(code -> byStatus.put(code, 0L));
-        leadRepository.countByStatusGrouped().forEach(row -> {
+        leadStageService.orderedCodes().stream().filter(inPipeline).forEach(code -> byStatus.put(code, 0L));
+        leadRepository.countByStatusGrouped().stream()
+            .filter(row -> row[0] == null || inPipeline.test(row[0].toString()))
+            .forEach(row -> {
             String code = row[0] != null ? row[0].toString() : null;
             if (code == null) {
                 return;
@@ -1067,8 +1219,10 @@ public class LeadService {
             byStatus.merge(code, count, Long::sum);
         });
 
-        long convertedByStatus = leadRepository.countByStatusIn(convertedCodes);
-        long convertedByFlag = leadRepository.countByConvertedTrue();
+        long convertedByStatus = leadRepository.count(ps.and(
+            (root, query, cb) -> root.get("status").in(convertedCodes)));
+        long convertedByFlag = leadRepository.count(ps.and(
+            (root, query, cb) -> cb.isTrue(root.get("converted"))));
         // Yagona manba: status=CONVERTED (convert oqimi ikkalasini ham yozadi)
         long converted = convertedByStatus;
         // Yagona manba sifatida birinchi konvert bosqichiga yozamiz —
@@ -1076,17 +1230,18 @@ public class LeadService {
         convertedCodes.stream().findFirst().ifPresent(code -> byStatus.put(code, converted));
 
         long newCount = byStatus.getOrDefault(Lead.DEFAULT_STATUS, 0L);
-        long rejected = byStatus.getOrDefault(rejectedCode, 0L);
+        long rejected = rejectedCode != null ? byStatus.getOrDefault(rejectedCode, 0L) : 0L;
+        long total = leadRepository.count(ps);
 
         log.info("Lead stats: CONVERTED(status)={}, converted(flag)={}, NEW={}, REJECTED={}, total={}",
-            convertedByStatus, convertedByFlag, newCount, rejected, leadRepository.count());
+            convertedByStatus, convertedByFlag, newCount, rejected, total);
         if (convertedByStatus != convertedByFlag) {
             log.warn("Lead converted mismatch: status={} vs flag={} — convert oqimi ikkalasini sync qilishi kerak",
                 convertedByStatus, convertedByFlag);
         }
 
         List<LeadOperatorStatsResponse> byOperator =
-                leadRepository.countByOperatorGrouped(convertedCodes).stream()
+                countByOperatorGrouped(ps, convertedCodes).stream()
                 .map(row -> LeadOperatorStatsResponse.builder()
                         .userId((Long) row[0])
                         .name(row[1] != null ? row[1].toString().trim() : "")
@@ -1096,14 +1251,38 @@ public class LeadService {
                 .collect(Collectors.toList());
 
         return LeadStatsResponse.builder()
-                .total(leadRepository.count())
+                .total(total)
                 .newCount(newCount)
                 .converted(converted)
                 .rejected(rejected)
                 .byStatus(byStatus)
                 .byOperator(byOperator)
-                .unassigned(leadRepository.countByAssignedUserIsNull())
+                .unassigned(leadRepository.count(ps.and((root, query, cb) -> cb.isNull(root.get("assignedUser")))))
                 .build();
+    }
+
+    /**
+     * {@link LeadRepository#countByOperatorGrouped} ning voronka filtrli varianti — shakl bir xil:
+     * {@code [userId, "Ism Familiya", count, converted]}, soni bo'yicha kamayish.
+     */
+    private List<Object[]> countByOperatorGrouped(Specification<Lead> spec, Set<String> convertedCodes) {
+        CriteriaBuilder cb = entityManager.getCriteriaBuilder();
+        CriteriaQuery<Object[]> cq = cb.createQuery(Object[].class);
+        Root<Lead> root = cq.from(Lead.class);
+        var user = root.join("assignedUser");
+        Expression<Integer> convertedOne = convertedCodes.isEmpty()
+            ? cb.literal(0)
+            : cb.<Integer>selectCase().when(root.get("status").in(convertedCodes), 1).otherwise(0);
+        cq.multiselect(user.get("id"),
+                cb.concat(cb.concat(user.<String>get("firstName"), " "), user.<String>get("lastName")),
+                cb.count(root), cb.sum(convertedOne));
+        Predicate where = spec.toPredicate(root, cq, cb);
+        if (where != null) {
+            cq.where(where);
+        }
+        cq.groupBy(user.get("id"), user.get("firstName"), user.get("lastName"));
+        cq.orderBy(cb.desc(cb.count(root)));
+        return entityManager.createQuery(cq).getResultList();
     }
 
     /**
@@ -1118,11 +1297,26 @@ public class LeadService {
     @Transactional(readOnly = true)
     public LeadWithoutTaskStatsResponse getWithoutTaskStats(
             String status, Boolean requiredOnly, int page, int size) {
+        return getWithoutTaskStats(status, requiredOnly, page, size, null);
+    }
+
+    /** V101: {@code pipelineId} — standart default voronka, {@code all} — hammasi. */
+    @Transactional(readOnly = true)
+    public LeadWithoutTaskStatsResponse getWithoutTaskStats(
+            String status, Boolean requiredOnly, int page, int size, String pipelineId) {
         Set<String> requiredCodes = leadStageService.requiredTaskCodes();
         boolean onlyRequired = Boolean.TRUE.equals(requiredOnly);
+        LeadFilter pf = new LeadFilter();
+        pf.setPipelineId(pipelineId);
+        requireVisiblePipeline(pf);
+        java.util.Optional<Long> pipeline = leadFilterSpecBuilder.pipelineOf(pf);
+        LeadScope scope = leadAccessService.currentScope();
 
         Specification<Lead> base = withoutOpenTaskSpec(leadStageService.closedCodes())
-            .and(leadAccessService.visibleLeads());
+            .and(scope.toSpec());
+        if (pipeline.isPresent()) {
+            base = base.and(leadFilterSpecBuilder.pipelineSpec(pipeline.get()));
+        }
         if (onlyRequired) {
             base = base.and((root, query, cb) -> requiredCodes.isEmpty()
                 ? cb.disjunction()
@@ -1131,6 +1325,8 @@ public class LeadService {
 
         Map<String, Long> counts = new LinkedHashMap<>();
         leadStageService.orderedOpenCodes().stream()
+            .filter(code -> !leadStageService.isClosed(code) && scope.permitsStatus(code))
+            .filter(code -> pipeline.isEmpty() || pipeline.get().equals(leadStageService.pipelineIdOf(code)))
             .filter(code -> !onlyRequired || requiredCodes.contains(code))
             .forEach(code -> counts.put(code, 0L));
         for (Object[] row : countGroupedByStatus(base)) {
@@ -1423,6 +1619,17 @@ public class LeadService {
                 .metaPlatform(lead.getMetaPlatform())
                 .metaIsOrganic(lead.getMetaIsOrganic())
                 .metaAttributionStatus(lead.getMetaAttributionStatus())
+                .pipelineId(leadStageService.pipelineIdOf(lead.getStatus()))
+                .pipelineCode(pipelineCode(leadStageService.pipelineIdOf(lead.getStatus())))
+                .utmSource(lead.getUtmSource())
+                .utmMedium(lead.getUtmMedium())
+                .utmCampaign(lead.getUtmCampaign())
+                .utmContent(lead.getUtmContent())
+                .utmTerm(lead.getUtmTerm())
+                .clickId(lead.getClickId())
+                .landingUrl(lead.getLandingUrl())
+                .referrer(lead.getReferrer())
+                .firstSeenAt(lead.getFirstSeenAt())
                 .build();
     }
 

@@ -23,6 +23,8 @@ import java.util.List;
 @NoArgsConstructor
 @AllArgsConstructor
 public class LeadKanbanStatsResponse {
+    /** Ustunlar voronkasi (V101); {@code pipelineId=all} so'rovida — null (barcha voronka bosqichlari). */
+    private Long pipelineId;
     private List<LeadKanbanColumnDto> columns;
     private LeadKanbanColumnDto unassigned;
 }

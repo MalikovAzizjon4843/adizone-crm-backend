@@ -10,6 +10,77 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-14, 2-qism): voronkalar (Sotuv / Vakansiya) va sayt UTM atributsiyasi (V101)
+
+**Migratsiya** `V101__lead_pipelines_utm.sql` (V100 dan keyin, qo'lda, idempotent; oldin
+[docs/ops/lead-pipelines-diag.sql](../ops/lead-pipelines-diag.sql) — faqat o'qiydi):
+- yangi `lead_pipelines` (`code` UNIQUE, `name_uz/ru/en`, `sort_order`, `is_default` — bittadan ortiq emas,
+  `active`, `counts_in_sales`, `visible_roles` — vergul bilan rollar). Seed: `SALES` ("Sotuv", default,
+  `counts_in_sales = true`), `HR` ("Vakansiya", `counts_in_sales = false`, ko'rinadi: SA, ADMIN, SALES_HEAD).
+- `lead_stages.pipeline_id` (NOT NULL, FK). OPEN `VAKANSIYA`, `SUHBAT` (va `VAKANS%` / `SUHBAT%`) → HR,
+  toifasi `OTHER` → `ACTIVE`; qolganlari → default. HR ga yangi bosqichlar: `HR_HIRED` ("Ishga olindi", OPEN,
+  toifa WON — yakuniy: vazifa talab qilinmaydi, ochiq vazifalar bekor), `HR_REJECTED` ("Rad etildi", REJECTED / LOST).
+  Kodlar global unikal qoladi.
+- `meta_lead_forms.pipeline_id` (null — default). `lead_type = 'HR'`, nomida vakans / ваканс, yoki lidlarining
+  `meta_campaign_name` da vakans bo'lgan formalar → HR.
+- `lead_reject_reasons.pipeline_id` (null — hamma voronka uchun).
+- `leads`: `utm_source, utm_medium, utm_campaign, utm_content, utm_term, click_id, landing_url, referrer,
+  first_seen_at` (+ indekslar); yangi `utm_links` jadvali (UTM to'plami registrsiz UNIQUE).
+
+**Qoidalar.**
+1. Lid voronkasi uning **bosqichidan** aniqlanadi (alohida ustun yo'q — izchillik muammosi ham yo'q). Bazada yo'q
+   (eski) kod — default voronka. Boshqa voronkaga ko'chirish = boshqa voronka bosqichiga o'tkazish
+   (`PATCH /status`, `POST /bulk-status`); audit: `status` + `pipeline` o'zgarishi va xulosa "Lid voronkasi: SALES → HR".
+2. `pipelineId` (id yoki kod, registrsiz; `all` — hamma ko'rinadigan voronka) — ro'yxat, kanban, filtr, hisoblagichlar.
+   Berilmasa — default (Sotuv) voronka. Rolga ko'rinmaydigan aniq voronka — 404 `leadPipeline.notFound`;
+   noma'lum — 400.
+3. Ko'rinish: `visible_roles` da yo'q rol uchun voronka bosqichlari **LeadScope** dan chiqariladi (ro'yxat, kanban,
+   karta, qidiruv, lenta). SUPER_ADMIN hammasini ko'radi. SALES_MANAGER — faqat `visible_roles` ruxsat bersa, va faqat
+   o'ziga biriktirilganlar (avvalgidek). Yashirin voronka bosqichiga o'tkazish / yaratish — 403 `lead.pipeline.forbidden`.
+4. Sotuv hisobotlari faqat `counts_in_sales = true` voronkalar lidlarini sanaydi: `/api/analytics/overview` (voronka,
+   konversiya), `/sources`, `/leads-by-ad`, `/leads-by-utm`, `/staff?role=SALES` (sotuv KPI), direktor dashboardi,
+   eski `/api/dashboard` (`newOrders`), deprecated staff analitikasi. `/sources`, `/leads-by-ad`, `/leads-by-utm` —
+   ixtiyoriy `pipelineId` (masalan HR hisobotini alohida ko'rish).
+5. Sotuvga kirmaydigan voronka lidini o'quvchiga aylantirib bo'lmaydi — 400 `lead.pipeline.convertNotAllowed`.
+6. Meta: forma voronkasi (`pipelineId`, standart — default). Yangi lid voronkaning birinchi bosqichiga tushadi
+   (`defaultStageCode` shu voronkada bo'lsa — u; boshqa voronkada bo'lsa — saqlashda 400
+   `meta.form.stagePipelineMismatch`, ingestda birinchi bosqich). `HR` turidagi forma endi lid yaratadi — HR voronkasiga
+   (HR voronkasi yo'q bo'lsa avvalgidek o'tkazib yuboriladi). Telefon dublikati faqat shu voronkadagi ochiq lid bilan.
+7. Rad etish sababi `pipelineId` bilan — faqat shu voronka uchun; boshqasida 400 `leadRejectReason.pipelineMismatch`.
+   Vazifa qoidasi bosqich bo'yicha (`requires_task`) — HR bosqichlari uchun ham ishlaydi.
+8. Sayt lidi (`POST /api/leads/public`) — UTM: aniq maydonlar (camelCase yoki snake_case), bo'lmasa `landingUrl`
+   so'rov qatoridan; klik ID — `clickId` / `fbclid` / `gclid` yoki landing dagi `fbclid, gclid, yclid, ttclid, msclkid`.
+   Chegaralar: UTM / klik ID 255, URL 2048 (`lead.utm.tooLong`); `landingUrl` faqat http(s) — 400
+   `lead.utm.urlInvalid`; yaroqsiz `referrer` jimgina tashlanadi; `firstSeenAt` ISO-8601 (zonali yoki Toshkent),
+   kelajak — hozirga. Logga faqat id, UTM, landing host va klik ID bor-yo'qligi yoziladi.
+
+**Yangi va o'zgargan endpointlar**
+
+| Metod | Yo'l | Rol | Izoh |
+|---|---|---|---|
+| GET | `/api/lead-pipelines?all=` | SA, ADMIN, SH, SM | `controller/LeadPipelineController.java`. Rolga ko'rinadigan faol voronkalar: `{id, code, name, nameUz, nameRu, nameEn, sortOrder, isDefault, active, countsInSales, visibleRoles[], leads, stages[] {id, code, name, color, sortOrder, kind, category, isActive, requiresTask, leads}}`. Sonlar — so'rovchi doirasida (SM — o'z lidlari). `all=true` — nofaollari bilan, faqat SA/ADMIN (aks holda 403 `leadPipeline.allForbidden`) |
+| POST | `/api/lead-pipelines` | SA, ADMIN | `{code, nameUz, nameRu, nameEn, sortOrder, isDefault, active, countsInSales, visibleRoles[]}`; kod `[A-Z][A-Z0-9_]{1,49}`; rollar SA/ADMIN/SH/SM (SA doim qo'shiladi). Audit |
+| PUT | `/api/lead-pipelines/{id}` | SA, ADMIN | Qisman (null — tegilmaydi); kod o'zgarmaydi. Default voronkani o'chirish / default belgisini olib tashlash — 400. Audit |
+| GET | `/api/lead-stages?pipelineId=` | (avvalgidek) | Voronka bosqichlari; javobga `pipelineId, pipelineCode`. POST/PUT `pipelineId` (yaratishda standart — default); mavjud bosqich voronkasi faqat lidi yo'q, tizimiy bo'lmagan bosqichda o'zgaradi |
+| GET | `/api/leads?pipelineId=&utmSource=&utmCampaign=&utmContent=` | (avvalgidek) | `LeadFilter` ga; UTM — vergul yoki takroriy parametr, `none` — UTM siz |
+| GET | `/api/leads/kanban-stats?pipelineId=` | (avvalgidek) | Ustunlar — shu voronka bosqichlari; javobga `pipelineId` |
+| GET | `/api/leads/stats?pipelineId=`, `/api/leads/stats/without-task?pipelineId=` | (avvalgidek) | Hisoblagichlar voronka bo'yicha |
+| POST | `/api/leads` | (avvalgidek) | `LeadCreateRequest.pipelineId` — shu voronkaning birinchi bosqichi (yoki berilgan `status` shu voronkadan, aks holda 400 `lead.pipeline.stageMismatch`) |
+| POST | `/api/leads/public` | ochiq | Yangi maydonlar: `utmSource, utmMedium, utmCampaign, utmContent, utmTerm, clickId, fbclid, gclid, landingUrl, referrer, firstSeenAt` (snake_case ham: `utm_source`, `landing_url`, `referer` ...) |
+| GET | `/api/leads`, `/api/leads/{id}` (javob) | — | `LeadResponse` ga: `pipelineId, pipelineCode, utmSource, utmMedium, utmCampaign, utmContent, utmTerm, clickId, landingUrl, referrer, firstSeenAt` |
+| GET | `/api/leads/utm-options?pipelineId=` | lid rollari | `{sources[], mediums[], campaigns[], contents[] {value, leads}, withoutUtm}` — lid soni bo'yicha kamayish; doira va voronka ro'yxat bilan bir xil |
+| GET | `/api/leads/reject-reasons?pipelineId=` | (avvalgidek) | Shu voronka va umumiy (voronkasiz) sabablar. POST/PATCH: `pipelineId`, `clearPipeline` |
+| GET | `/api/utm-links?archived=` | SA, ADMIN, SH | `controller/UtmLinkController.java`. `[{id, name, baseUrl, utmSource, utmMedium, utmCampaign, utmContent, utmTerm, url, leads, archived, createdById, createdByName, createdAt, updatedAt}]`. `url` — tayyor havola (RFC 3986 encoding, bazadagi boshqa parametrlar va `#fragment` saqlanadi, eski `utm_*` almashtiriladi). `leads` — shu UTM to'plami (registrsiz) bilan kelgan lidlar (barcha voronkalar) |
+| GET | `/api/utm-links/{id}` | SA, ADMIN, SH | Bitta havola |
+| POST | `/api/utm-links` | SA, ADMIN, SH | `{name, baseUrl, utmSource, utmMedium, utmCampaign, utmContent?, utmTerm?, archived?}`; `utmContent` — kreativ nomi. Xatolar: `utmLink.duplicate`, `utmLink.baseUrl.invalid`, `utmLink.value.required/tooLong`, `utmLink.name.required/tooLong`. Audit |
+| PATCH | `/api/utm-links/{id}` | SA, ADMIN, SH | Qisman; bo'sh `utmContent/utmTerm` — tozalash; `archived` — arxivlash (o'chirish yo'q). Audit (`url` o'zgarishi) |
+| GET | `/api/analytics/leads-by-utm?from=&to=&groupBy=campaign\|content\|source&pipelineId=` | SA, ADMIN, SH | `controller/AnalyticsController.java` → `SourceAnalyticsService.leadsByUtm`. Kogorta: davrda yaratilgan, Meta bo'lmagan, importsiz lidlar — UTM bor yoki manba WEBSITE. `{from, to, groupBy, pipelineId, total, rows[] {key, source, campaign, leads, converted, paid, revenue, conversionPercent, paidPercent}}`; guruh qiymati registrsiz, UTM siz — `NONE` oxirida. Davr qoidasi `/sources` bilan bir xil; noto'g'ri `groupBy` — 400 `analytics.utm.groupBy.invalid` |
+| GET | `/api/analytics/sources?pipelineId=`, `/api/analytics/leads-by-ad?pipelineId=` | (avvalgidek) | Standart — faqat sotuv voronkalari; `pipelineId` — aniq voronka |
+| PUT | `/api/meta/forms/{formId}` | SA, ADMIN | `MetaFormSettingsRequest.pipelineId`, `clearPipeline`; `MetaFormDto` ga `pipelineId` (sozlanmagan bo'lsa default id), `pipelineCode`, `pipelineDefault` |
+
+**Testlar**: `security/LeadPipelineTest` (10), `security/LeadUtmAttributionTest` (5),
+`security/MigrationV101Test` (1, faqat pgtest).
+
 ## Yangilanishlar (2026-12-14): ko'chirilgan davr (V100), o'tgan sana bilan muzlatish, muzlatish sanasini o'zgartirish, ko'chirilgan davr ta'miri
 
 **Xato.** Guruhga ko'chirishda (transfer) joriy davr yangi SG ga yozilmasdi. Qarz `TRANSFER_IN` bo'lib o'tardi,

@@ -28,6 +28,11 @@ public class MetaFormDto {
 
     private MetaFormType leadType;
     private String defaultStageCode;
+    /** Voronka (V101): forma sozlamasi, null bo'lsa — default voronka id si. */
+    private Long pipelineId;
+    private String pipelineCode;
+    /** true — voronka formada aniq tanlanmagan (default ishlatiladi). */
+    private Boolean pipelineDefault;
     private String defaultStudyFormat;
     /** FORMAT savoli kalit so'zlari (vergul bilan) — sozlanmagan bo'lsa standart ro'yxat ko'rsatiladi. */
     private String formatOnlineKeywords;

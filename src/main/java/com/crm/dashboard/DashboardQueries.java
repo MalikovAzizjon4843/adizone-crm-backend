@@ -5,6 +5,7 @@ import com.crm.entity.Payment;
 import com.crm.entity.Student;
 import com.crm.entity.enums.MarketingSource;
 import com.crm.entity.enums.PaymentStatus;
+import com.crm.service.LeadStageService;
 import jakarta.persistence.EntityManager;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -16,23 +17,32 @@ import java.util.Collection;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.function.Predicate;
 
 /**
  * Dashboard so'rovlari bir joyda (JPQL). Faqat o'qiydi; chaqiruvchi read-only tranzaksiyada.
+ *
+ * <p><b>Voronkalar (V101):</b> {@link #leadsTouched} / {@link #leadsCreated} faqat SOTUV hisobotiga kiradigan
+ * ({@code lead_pipelines.counts_in_sales = true}) voronkalar lidlarini qaytaradi — vakansiya (HR) lidlari sotuv
+ * analitikasi, konversiya, KPI, direktor dashboardi, manbalar va leads-by-ad ga tushmaydi. Voronka lidning
+ * bosqichidan aniqlanadi (noma'lum kod — default voronka). Aniq voronka kerak bo'lsa — {@link #leadsCreated(LocalDateTime,
+ * LocalDateTime, Long)}.
  */
 @Component
 @RequiredArgsConstructor
 public class DashboardQueries {
 
     private final EntityManager em;
+    private final LeadStageService leadStageService;
 
     /** Birinchi PAID to'lov (§1.1.3): o'quvchi bo'yicha, {@code cash_amount > 0}, FORMER_STUDENT emas. */
     public record FirstPayment(Long studentId, Long paymentId, LocalDate date, BigDecimal amount) {
     }
 
-    /** Leads — davrda yaratilgan yoki qadamga yetgan (bitta so'rov, filtr Java'da). */
+    /** Leads — davrda yaratilgan yoki qadamga yetgan (bitta so'rov, filtr Java'da). Faqat sotuv voronkalari. */
     public List<Lead> leadsTouched(LocalDateTime a, LocalDateTime b) {
-        return em.createQuery("""
+        return keep(em.createQuery("""
                 SELECT l FROM Lead l LEFT JOIN FETCH l.assignedUser
                 WHERE (l.createdAt >= :a AND l.createdAt < :b)
                    OR (l.contactedAt >= :a AND l.contactedAt < :b)
@@ -40,15 +50,34 @@ public class DashboardQueries {
                    OR (l.convertedAt >= :a AND l.convertedAt < :b)
                    OR (l.rejectedAt >= :a AND l.rejectedAt < :b)
                 """, Lead.class)
-            .setParameter("a", a).setParameter("b", b).getResultList();
+            .setParameter("a", a).setParameter("b", b).getResultList(), null);
     }
 
+    /** Davrda yaratilgan lidlar — faqat sotuv voronkalari. */
     public List<Lead> leadsCreated(LocalDateTime a, LocalDateTime b) {
-        return em.createQuery("""
+        return leadsCreated(a, b, null);
+    }
+
+    /** Davrda yaratilgan lidlar: {@code pipelineId = null} — sotuv voronkalari; aks holda — faqat shu voronka. */
+    public List<Lead> leadsCreated(LocalDateTime a, LocalDateTime b, Long pipelineId) {
+        return keep(em.createQuery("""
                 SELECT l FROM Lead l LEFT JOIN FETCH l.assignedUser
                 WHERE l.createdAt >= :a AND l.createdAt < :b
                 """, Lead.class)
-            .setParameter("a", a).setParameter("b", b).getResultList();
+            .setParameter("a", a).setParameter("b", b).getResultList(), pipelineId);
+    }
+
+    /** Lid filtri: {@code pipelineId = null} — sotuv voronkalari ({@code counts_in_sales}); aks holda — shu voronka. */
+    public Predicate<Lead> pipelineFilter(Long pipelineId) {
+        if (pipelineId == null) {
+            return l -> leadStageService.countsInSales(l.getStatus());
+        }
+        return l -> Objects.equals(leadStageService.pipelineIdOf(l.getStatus()), pipelineId);
+    }
+
+    private List<Lead> keep(List<Lead> leads, Long pipelineId) {
+        Predicate<Lead> filter = pipelineFilter(pipelineId);
+        return leads.stream().filter(filter).toList();
     }
 
     public List<Lead> leadsByIds(Collection<Long> ids) {

@@ -74,6 +74,7 @@ public class LeadController {
     private final LeadHardDeleteService leadHardDeleteService;
     private final LeadAccessService leadAccessService;
     private final com.crm.service.MetaAdOptionsService metaAdOptionsService;
+    private final com.crm.service.UtmLinkService utmLinkService;
 
     /** Ochiq forma — sinf darajasidagi rol tekshiruvi bu yerda bekor qilinadi. */
     @PostMapping("/public")
@@ -131,8 +132,9 @@ public class LeadController {
 
     @GetMapping("/stats")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','SALES_HEAD')")
-    public ResponseEntity<ApiResponse<LeadStatsResponse>> getStats() {
-        return ResponseEntity.ok(ApiResponse.success(leadService.getStats()));
+    public ResponseEntity<ApiResponse<LeadStatsResponse>> getStats(
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(leadService.getStats(pipelineId)));
     }
 
     /**
@@ -145,9 +147,10 @@ public class LeadController {
             @RequestParam(name = "status", required = false) String status,
             @RequestParam(name = "requiredOnly", required = false) Boolean requiredOnly,
             @RequestParam(name = "page", defaultValue = "0") int page,
-            @RequestParam(name = "size", defaultValue = "20") int size) {
+            @RequestParam(name = "size", defaultValue = "20") int size,
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
         return ResponseEntity.ok(ApiResponse.success(
-                leadService.getWithoutTaskStats(status, requiredOnly, page, size)));
+                leadService.getWithoutTaskStats(status, requiredOnly, page, size, pipelineId)));
     }
 
     /**
@@ -166,6 +169,16 @@ public class LeadController {
     @GetMapping(value = "/ad-options")
     public ResponseEntity<ApiResponse<com.crm.dto.response.MetaAdDtos.AdOptions>> adOptions() {
         return ResponseEntity.ok(ApiResponse.success(metaAdOptionsService.options()));
+    }
+
+    /**
+     * Filtr uchun sayt UTM qiymatlari (V101), lid soni bilan: {@code sources, mediums, campaigns, contents} va
+     * {@code withoutUtm}. Doira va voronka ({@code pipelineId}, standart — default) ro'yxat bilan bir xil.
+     */
+    @GetMapping(value = "/utm-options")
+    public ResponseEntity<ApiResponse<com.crm.dto.response.UtmDtos.UtmOptions>> utmOptions(
+            @RequestParam(name = "pipelineId", required = false) String pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(utmLinkService.options(pipelineId)));
     }
 
     @GetMapping("/kanban-stats")

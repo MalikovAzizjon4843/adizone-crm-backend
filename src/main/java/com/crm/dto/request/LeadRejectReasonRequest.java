@@ -17,4 +17,10 @@ public class LeadRejectReasonRequest {
     private Integer sortOrder;
     /** {@code false} — "o'chirish" (yangi rad etishda tanlanmaydi, tarixda qoladi). */
     private Boolean isActive;
+    /**
+     * Voronka (V101): sabab faqat shu voronka rad etish bosqichida tanlanadi; null — o'zgarmaydi (yaratishda — hamma
+     * voronka). {@code clearPipeline: true} — "hamma voronka" ga qaytarish.
+     */
+    private Long pipelineId;
+    private Boolean clearPipeline;
 }

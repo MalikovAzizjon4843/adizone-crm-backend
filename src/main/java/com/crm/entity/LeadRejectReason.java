@@ -62,6 +62,10 @@ public class LeadRejectReason {
     @Builder.Default
     private Boolean isActive = true;
 
+    /** Voronka (V101, {@code lead_pipelines.id}); NULL — barcha voronkalar uchun. */
+    @Column(name = "pipeline_id")
+    private Long pipelineId;
+
     @Column(name = "created_at", nullable = false, updatable = false)
     private LocalDateTime createdAt;
 

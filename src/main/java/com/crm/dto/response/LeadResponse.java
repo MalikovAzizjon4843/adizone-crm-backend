@@ -81,4 +81,19 @@ public class LeadResponse {
     private Boolean metaIsOrganic;
     /** FULL | IDS_ONLY | NOT_FOUND | ERROR; null — urinilmagan. */
     private String metaAttributionStatus;
+
+    // ── V101 ──
+    /** Lid voronkasi — bosqichidan aniqlanadi ({@code lead_stages.pipeline_id}). */
+    private Long pipelineId;
+    private String pipelineCode;
+    /** Sayt UTM atributsiyasi — boshqa kanallarda null. */
+    private String utmSource;
+    private String utmMedium;
+    private String utmCampaign;
+    private String utmContent;
+    private String utmTerm;
+    private String clickId;
+    private String landingUrl;
+    private String referrer;
+    private LocalDateTime firstSeenAt;
 }

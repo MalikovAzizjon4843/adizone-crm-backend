@@ -230,10 +230,12 @@ public class OperatorMetricsService {
             .forEach(l -> leads.put(l.getId(), l));
         LocalDateTime asOf = p.asOf();
         long noResponseMinutes = properties.getNoResponseWorkHours() * 60L;
+        // V101: vakansiya (HR) voronkasi lidlari sotuv xodimlari KPI siga kirmaydi
+        java.util.function.Predicate<Lead> inSales = queries.pipelineFilter(null);
         List<Assigned> out = new ArrayList<>();
         for (LeadAssignment x : rows) {
             Lead lead = leads.get(x.getLeadId());
-            if (lead == null || lead.getImportBatch() != null) {
+            if (lead == null || lead.getImportBatch() != null || !inSales.test(lead)) {
                 continue;
             }
             LocalDateTime t0 = lead.getCreatedAt() != null && lead.getCreatedAt().isAfter(x.getAssignedAt())

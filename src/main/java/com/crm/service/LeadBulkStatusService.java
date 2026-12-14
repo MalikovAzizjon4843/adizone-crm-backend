@@ -27,7 +27,9 @@ import java.util.Objects;
  * tarix. Shu sababli metod {@code @Transactional} EMAS — bittasining xatosi qolganlarini to'xtatmaydi.
  *
  * <p>So'rov darajasidagi xatolar (hech bir lid tegilmaydi): ro'yxat hajmi, noma'lum/nofaol bosqich, konvert bosqichi,
- * rad etish sababi yo'q / nofaol / izoh majburiy.
+ * rad etish sababi yo'q / nofaol / izoh majburiy / boshqa voronkaniki, manzil voronkasi rolga ko'rinmaydi (403).
+ *
+ * <p>V101: boshqa voronka bosqichiga o'tkazish = voronkalararo ko'chirish (har lid auditida {@code pipeline} o'zgarishi).
  */
 @Slf4j
 @Service
@@ -40,6 +42,7 @@ public class LeadBulkStatusService {
     private final LeadStageService leadStageService;
     private final LeadRejectReasonService leadRejectReasonService;
     private final LeadRepository leadRepository;
+    private final LeadAccessService leadAccessService;
     private final Messages messages;
 
     public LeadBulkStatusResponse bulkStatus(LeadBulkStatusRequest request) {
@@ -52,10 +55,12 @@ public class LeadBulkStatusService {
         if (leadStageService.isConverted(status)) {
             throw new BadRequestException(messages.get("lead.status.convertedManually"));
         }
+        // V101: boshqa voronkaga ommaviy ko'chirish ham shu yerda; manzil voronkasi rolga ko'rinmasa — 403 (bitta)
+        leadAccessService.assertCanUseStage(status);
         LeadRejectInput reject = LeadRejectInput.of(request.getRejectReasonId(), request.getRejectComment());
         if (leadStageService.isRejected(status)) {
             // Butun so'rov uchun bir marta — 200 ta bir xil "failed" o'rniga bitta 400
-            leadRejectReasonService.resolve(reject, true);
+            leadRejectReasonService.resolve(reject, true, leadStageService.pipelineIdOf(status));
         }
 
         Map<Long, String> currentStatus = new HashMap<>();

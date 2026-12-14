@@ -39,8 +39,9 @@ public class LeadRejectReasonController {
 
     @GetMapping
     public ResponseEntity<ApiResponse<List<LeadRejectReasonResponse>>> list(
-            @RequestParam(name = "all", required = false, defaultValue = "false") boolean all) {
-        return ResponseEntity.ok(ApiResponse.success(service.list(all)));
+            @RequestParam(name = "all", required = false, defaultValue = "false") boolean all,
+            @RequestParam(name = "pipelineId", required = false) Long pipelineId) {
+        return ResponseEntity.ok(ApiResponse.success(service.list(all, pipelineId)));
     }
 
     @PostMapping

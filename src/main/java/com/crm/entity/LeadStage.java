@@ -10,8 +10,8 @@ import org.hibernate.annotations.UuidGenerator;
 import java.util.UUID;
 
 /**
- * Lid voronkasining bosqichi. Bitta voronka — alohida {@code pipeline}
- * jadvali ataylab yo'q, chunki o'quv markaziga ikkinchi voronka kerak emas.
+ * Lid voronkasining bosqichi. V101 dan voronkalar bir nechta ({@link LeadPipeline}: SALES, HR) — bosqich
+ * {@code pipelineId} orqali bittasiga tegishli, kod esa GLOBAL unikal qoladi.
  *
  * <p><b>{@code code} o'zgarmas.</b> Yaratilgandan keyin hech qachon
  * tahrirlanmaydi: {@code leads.status}, {@code lead_status_history} va
@@ -114,6 +114,13 @@ public class LeadStage extends BaseEntity {
     @Column(name = "is_active", nullable = false)
     @Builder.Default
     private Boolean isActive = true;
+
+    /**
+     * Voronka (V101, {@code lead_pipelines.id}). Bazada NOT NULL (migratsiya); JPA darajasida nullable — kesh
+     * NULL ni default voronka deb o'qiydi. Kod global unikal qoladi: lidning voronkasi shu ustundan aniqlanadi.
+     */
+    @Column(name = "pipeline_id")
+    private Long pipelineId;
 
     /** Direktor dashboardi voronkasi qadami (director-dashboard §1.1, G1) — sozlamalardan. */
     @Enumerated(EnumType.STRING)

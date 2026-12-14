@@ -35,6 +35,9 @@ public class LeadStageResponse {
     private com.crm.entity.enums.FunnelStep funnelStep;
     /** CONVERTED va REJECTED o'chirilmaydi — frontend tugmani shunga qarab yashiradi. */
     private boolean deletable;
+    /** Voronka (V101). */
+    private Long pipelineId;
+    private String pipelineCode;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }

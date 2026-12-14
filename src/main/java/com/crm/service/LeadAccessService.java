@@ -52,6 +52,7 @@ public class LeadAccessService {
 
     private final UserRepository userRepository;
     private final LeadRepository leadRepository;
+    private final LeadStageService leadStageService;
 
     /** true — SALES_MANAGER biriktirilmagan lidlarni ham ko'radi (ro'yxat, kanban, karta). Standart: false. */
     @Value(value = "${app.leads.sales-see-unassigned:false}")
@@ -102,13 +103,35 @@ public class LeadAccessService {
      */
     public LeadScope currentScope() {
         User user = getCurrentUserOrThrow();
+        // V101: rolga ko'rinmaydigan voronkalar (lead_pipelines.visible_roles) — har ikki doirada ham chiqariladi
         if (FULL_ACCESS_ROLES.contains(user.getRole())) {
-            return LeadScope.all();
+            return LeadScope.all().hiding(leadStageService.hiddenCodesFor(user.getRole()));
         }
         if (user.getRole() == UserRole.SALES_MANAGER) {
-            return LeadScope.own(user.getId(), salesSeeUnassigned);
+            return LeadScope.own(user.getId(), salesSeeUnassigned)
+                .hiding(leadStageService.hiddenCodesFor(user.getRole()));
         }
         throw new ForbiddenException("Lidlarga ruxsat yo'q");
+    }
+
+    /**
+     * Voronka joriy foydalanuvchiga ko'rinadimi (V101). Ko'rinmasa — 404 {@code leadPipeline.notFound} (begona lid
+     * kabi: borligi ham bilinmasin). Lidlarga ruxsati yo'q rol — 403.
+     */
+    public LeadStageService.PipelineView requireVisiblePipeline(Long pipelineId) {
+        User user = getCurrentUserOrThrow();
+        LeadStageService.PipelineView p = leadStageService.requirePipeline(pipelineId);
+        if (!p.visibleTo(user.getRole())) {
+            throw com.crm.exception.CodedException.notFound("leadPipeline.notFound", pipelineId);
+        }
+        return p;
+    }
+
+    /** Bosqich (lid ko'chiriladigan manzil) joriy foydalanuvchiga ko'rinadigan voronkadami; aks holda 403. */
+    public void assertCanUseStage(String statusCode) {
+        if (!currentScope().permitsStatus(statusCode)) {
+            throw com.crm.exception.CodedException.forbidden("lead.pipeline.forbidden", statusCode);
+        }
     }
 
     /** Ro'yxat so'rovlari uchun: joriy doiradagi lidlar. */

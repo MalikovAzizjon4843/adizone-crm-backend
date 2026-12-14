@@ -17,5 +17,7 @@ public class LeadRejectReasonResponse {
     private Boolean requiresComment;
     private Integer sortOrder;
     private Boolean isActive;
+    /** V101: null — barcha voronkalar. */
+    private Long pipelineId;
     private LocalDateTime createdAt;
 }
