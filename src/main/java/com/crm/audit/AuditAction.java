@@ -16,6 +16,8 @@ public final class AuditAction {
     /** Billing v2: o'quvchiga pul qaytarildi (REFUND_PAYOUT, §13 #24). */
     public static final String REFUND = "REFUND";
     public static final String REPAIR = "REPAIR";
+    /** Qo'lda kiritilgan kassa yozuvi SA tomonidan bekor qilindi (REVERSAL, V104). */
+    public static final String CASH_VOID = "CASH_VOID";
 
     /** Lid bosqichi o'zgardi — kim, qaysi bosqichdan qaysi bosqichga. */
     public static final String STATUS_CHANGE = "STATUS_CHANGE";

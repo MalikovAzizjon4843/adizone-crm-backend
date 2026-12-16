@@ -193,6 +193,21 @@ public class CashRegisterController {
             .body(ApiResponse.success("Chiqim qo'shildi", cashRegisterService.addExpense(id, dto)));
     }
 
+    /**
+     * Qo'lda kiritilgan kirim/chiqimni bekor qilish — faqat SA, {@code {"reason": "..."}} majburiy. Yozuv o'chirilmaydi:
+     * teskari yozuv (REVERSAL) qo'shiladi, chelaklar qaytadi, audit {@code CASH_VOID}. Avtomatik yozuv va o'tkazma — 400,
+     * qayta — 409. Javob: {@code original} (bekor qilingan), {@code reversal}, {@code warnings} ({@code cash.negativeBalance}).
+     */
+    @PostMapping(value = "/transactions/{transactionId}/void")
+    @PreAuthorize(value = "hasRole('SUPER_ADMIN')")
+    public ResponseEntity<ApiResponse<CashRegisterService.VoidResult>> voidTransaction(
+            @PathVariable(name = "transactionId") Long transactionId,
+            @RequestBody(required = false) java.util.Map<String, String> body) {
+        String reason = body != null ? body.get("reason") : null;
+        return ResponseEntity.ok(ApiResponse.success("Kassa yozuvi bekor qilindi",
+            cashRegisterService.voidManualEntry(transactionId, reason)));
+    }
+
     @PostMapping("/transfer")
     @PreAuthorize(value = "hasRole('SUPER_ADMIN')")
     public ResponseEntity<ApiResponse<List<CashTransactionDto>>> transfer(

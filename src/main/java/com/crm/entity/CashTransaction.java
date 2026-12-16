@@ -119,6 +119,15 @@ public class CashTransaction {
     @Column(name = "handover_id")
     private Long handoverId;
 
+    /**
+     * Qo'lda kiritilgan kassa yozuvi (V104): {@code POST /{id}/income}, {@code /{id}/expense}, {@code /transfer}.
+     * {@code false} (standart) — avtomatik (to'lov, oylik, xarajat moduli, kitob, qaytarish, topshirish, REVERSAL) yoki
+     * V104 qoidasiga tushmagan eski yozuv. Faqat TRUE yozuvni SA bekor qila oladi ({@code POST /transactions/{id}/void}).
+     * Bazada V104 dan keyin NOT NULL DEFAULT FALSE; eski (V104 dan oldingi) qator null bo'lishi mumkin — false kabi.
+     */
+    @Column(name = "manual_entry")
+    private Boolean manualEntry = Boolean.FALSE;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
@@ -139,6 +148,9 @@ public class CashTransaction {
         }
         if (transactionDate == null) {
             transactionDate = LocalDate.now();
+        }
+        if (manualEntry == null) {
+            manualEntry = Boolean.FALSE;
         }
         createdAt = LocalDateTime.now();
         updatedAt = LocalDateTime.now();

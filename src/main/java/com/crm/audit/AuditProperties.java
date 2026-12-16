@@ -31,7 +31,7 @@ public class AuditProperties {
 
     /** Shu amallardagi yozuv — moliyaviy (obyekt turidan qat'i nazar, masalan REFUND → Student). */
     private List<String> financialActions = new ArrayList<>(List.of(
-        AuditAction.PAYMENT, AuditAction.PAYMENT_CANCEL, AuditAction.REFUND));
+        AuditAction.PAYMENT, AuditAction.PAYMENT_CANCEL, AuditAction.REFUND, AuditAction.CASH_VOID));
 
     /** Shu obyekt turlaridagi har qanday yozuv — moliyaviy. */
     private List<String> financialEntityTypes = new ArrayList<>(List.of(

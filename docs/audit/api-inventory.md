@@ -10,6 +10,42 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-16): Online usuli bilan qo'lda chiqim / o'tkazma, qo'lda kassa yozuvini bekor qilish (V104)
+
+**Hodisa (prod, 14.12.2026):** "Direktor kassasi" → Chiqim formasida Online (CLICK/PAYME/UZUM) usuli yo'q edi; Online
+qoldig'ini (~53 270 001) nolga tushirish uchun CARD tanlangan → Karta guruhi −53,3 mln, Online +53,3 mln qoldi.
+
+**Diagnoz:** backend `POST /{id}/expense` va `POST /transfer` da usul cheklovi **yo'q edi** (onlayn usul faqat KIRIMda
+`acceptOnlinePayment` bilan cheklanadi, BANK — hamma joyda 400). Cheklov faqat admin frontendda edi
+(`adizone-admin/src/modules/finance/components/CashOperationDialog.vue` — chiqim/o'tkazmada onlayn usullar filtrlangan) —
+tuzatildi. Chelaklar: saqlangan `cash_balance` (naqd) va `plastic_balance` (Karta + Terminal + Online + Boshqa);
+guruhlar (CASH / CARD / TERMINAL / ONLINE / OTHER) har safar `cash_transactions` dan hisoblanadi (`CashChannelService`,
+"bekor qilinganlar ayirilgan" = REVERSAL qatorlari). Qo'lda yozuvni bekor qilish endpointi yo'q edi (faqat to'lov,
+imtihon, oylik o'z modulida REVERSAL yozadi) — qo'shildi.
+
+**Migratsiya** `V104__cash_manual_entry.sql` (V103 dan keyin, qo'lda, idempotent, ASCII):
+`cash_transactions.manual_entry BOOLEAN NOT NULL DEFAULT FALSE`. Ilova yangi yozuvga o'zi qo'yadi: `/income`,
+`/expense`, `/transfer` → TRUE; qolgan hammasi (to'lov, imtihon, oylik, xarajat moduli, kitob, qaytarish, topshirish,
+cut-over, REVERSAL) → FALSE. Eski (NULL) yozuvlar ehtiyotkor qoida bilan belgilanadi (chiqim — nomi aynan kategoriya
+nomi, SYSTEM emas, bog'lanishsiz, `expenses` da mos qator yo'q; kirim — bog'lanishsiz, SYSTEM emas, eski to'lov kirimi
+emas); shubhali — FALSE. Diagnoz: `docs/ops/cash-online-expense-diag.sql` (READ ONLY). pgtest profili V104 ni ham bajaradi.
+
+| Metod | Yo'l | Rollar | Izoh |
+|---|---|---|---|
+| POST | `/api/cash-registers/{id}/expense` | (avvalgidek) | **O'zgarmagan kod, endi hujjatlangan:** `paymentMethod` — CASH, CARD, CLICK, PAYME, UZUM, TERMINAL, CASH_AND_CARD, CASH_AND_TERMINAL, OTHER (BANK — 400). Onlayn usul kassaning `acceptOnlinePayment` siga bog'liq emas; ONLINE guruhi kamayadi, chelak manfiyga tushishi mumkin (avvalgidek). Javobda yangi `manualEntry = true`, `voidable = true` |
+| POST | `/api/cash-registers/transfer` | SA (avvalgidek) | Onlayn usullar manba va qabul qiluvchida ONLINE guruhiga yoziladi; qabul qiluvchi `acceptOnlinePayment = false` bo'lsa ham. Manba chelagida pul yetmasa — 400 (avvalgidek, manfiy ruxsat yo'q). Ikkala qator `manualEntry = true`, `voidable = false` |
+| POST | `/api/cash-registers/{id}/income` | (avvalgidek) | Onlayn usul — faqat `acceptOnlinePayment` kassada (o'zgarmagan). `manualEntry = true` |
+| POST | `/api/cash-registers/transactions/{transactionId}/void` | **yangi** — faqat **SA** (boshqalar 403; servis ham: 403 `cash.void.superAdminOnly`) | Body `{"reason": "..."}` — majburiy (bo'sh — 400 `cash.void.reasonRequired`; > 500 belgi — 400 `cash.void.reasonTooLong`). Faqat `manualEntry = true` **kirim/chiqim**: asl yozuv o'chirilmaydi va o'zgarmaydi, teskari yozuv `REVERSAL` (bugungi sana, `relatedTxId` = asl, usul/qismlar/kategoriya — aslniki, izoh `Bekor qilindi (SA): <sabab>`) qo'shiladi, chelaklar ASL taqsimot bo'yicha qaytadi; hisobotlar (by-method, by-category, moliya) uni allaqachon ayiradi. Avtomatik yozuv (to'lov, imtihon, oylik, xarajat moduli, kitob, qaytarish, topshirish, REVERSAL, belgisiz eski yozuv) — 400 `cash.void.automatic`; o'tkazma — 400 `cash.void.transferNotSupported` (teskari o'tkazma qilinadi); qayta — 409 `cash.void.alreadyVoided`; topilmasa — 404. Javob 200 `{original: CashTransactionDto (reversedByTxId, voidable=false), reversal: CashTransactionDto, warnings: [] | ["cash.negativeBalance"]}` (kirim bekor qilinsa chelak manfiyga tushishi mumkin). Audit: amal `CASH_VOID`, obyekt `CashTransaction` (moliyaviy — abadiy saqlanadi), tafsilot: `voided`, `reason`, `reversalTxId` + asl yozuv maydonlari |
+| GET | `/api/cash-registers/{id}/transactions` | (avvalgidek) | Har qatorda yangi: `manualEntry` (boolean), `voidable` (SA uchun "Bekor qilish" tugmasi: qo'lda, bekor qilinmagan kirim/chiqim), `reversedByTxId` (bekor qilingan bo'lsa — teskari yozuv id, aks holda null) |
+
+**Frontend (admin):** Kassa → Chiqim / O'tkazma dialogida usullar ro'yxati — barcha usullar (onlayn ham); Kirim — avvalgidek
+(onlayn faqat `acceptOnlinePayment`). "Xarajatlar" moduli (`/api/finance/expenses`) dialogi o'zgarmagan. "Bekor qilish"
+tugmasi (SA, `voidable`) — hali qo'shilmagan.
+
+**Prod tuzatish tartibi:** 1) `cash-online-expense-diag.sql` — 14.12 chiqimlari va noto'g'ri CARD yozuvining id si,
+`manual_entry`; 2) V104 + yangi jar; 3) SA: `POST /api/cash-registers/transactions/{id}/void` (sabab bilan) — Karta
+guruhi 0 ga qaytadi; 4) Chiqim, usul CLICK/PAYME/UZUM, 53 270 001 — Online guruhi 0; 5) diag qayta.
+
 ## Yangilanishlar (2026-12-14, 4-qism): bosqichni doskadan yashirish (`show_on_board`) va TARGETOLOG roli — faqat o'qish (V103)
 
 **Migratsiya** `V103__stage_show_on_board_targetolog.sql` (V102 dan keyin, qo'lda, idempotent, ASCII):

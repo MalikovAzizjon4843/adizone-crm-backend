@@ -22,6 +22,13 @@ public interface CashTransactionRepository extends JpaRepository<CashTransaction
 
     List<CashTransaction> findByPaymentId(Long paymentId);
 
+    /** Yozuv teskarisi (REVERSAL) bormi — qo'lda yozuv ikki marta bekor qilinmasin. */
+    boolean existsByRelatedTxIdAndType(Long relatedTxId, com.crm.entity.enums.CashTransactionType type);
+
+    /** Ro'yxat sahifasi uchun: qaysi yozuvlar teskari yozilgan (bitta so'rov). */
+    List<CashTransaction> findByRelatedTxIdInAndType(java.util.Collection<Long> relatedTxIds,
+                                                     com.crm.entity.enums.CashTransactionType type);
+
     @Query("SELECT c FROM CashTransaction c WHERE c.teacher.id = :teacherId AND c.cashRegister.id = :cashRegisterId AND c.type = com.crm.entity.enums.CashTransactionType.EXPENSE AND c.note LIKE :notePattern")
     List<CashTransaction> findPayrollTransactions(
         @Param("teacherId") Long teacherId,

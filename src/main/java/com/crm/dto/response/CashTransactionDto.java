@@ -62,4 +62,16 @@ public class CashTransactionDto {
     private Long bookSaleId;
     /** Yetkazib beruvchiga to'lov (V87). */
     private Long bookSupplierPaymentId;
+    /** Qo'lda kiritilgan yozuv (V104): kirim / chiqim / o'tkazma formasi. Avtomatik yozuvda false. */
+    private boolean manualEntry;
+    /**
+     * Yozuv bekor qilingan bo'lsa — uning teskarisi (REVERSAL) id si; aks holda null. Faqat ro'yxatda
+     * ({@code GET /{id}/transactions}) va {@code POST /transactions/{id}/void} javobida to'ldiriladi.
+     */
+    private Long reversedByTxId;
+    /**
+     * SA "Bekor qilish" tugmasini ko'rsatsin: qo'lda kiritilgan, bekor qilinmagan kirim yoki chiqim
+     * ({@code POST /api/cash-registers/transactions/{id}/void}). O'tkazma va avtomatik yozuvlarda false.
+     */
+    private boolean voidable;
 }

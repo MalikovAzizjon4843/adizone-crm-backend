@@ -25,6 +25,7 @@ import com.crm.entity.enums.CashTransactionStatus;
 import com.crm.entity.enums.CashTransactionType;
 import com.crm.exception.BadRequestException;
 import com.crm.exception.CodedException;
+import com.crm.exception.ConflictException;
 import com.crm.exception.ResourceNotFoundException;
 import com.crm.entity.CashCategory;
 import com.crm.entity.CashRegisterMember;
@@ -373,7 +374,29 @@ public class CashRegisterService {
         log.debug("getTransactions registerId={} matched {} of {} total",
             cashRegisterId, page.getNumberOfElements(), page.getTotalElements());
 
-        return page.map(this::toTransactionDto);
+        Map<Long, Long> reversedBy = reversalsOf(page.getContent());
+        return page.map(t -> {
+            CashTransactionDto dto = toTransactionDto(t);
+            Long reversal = reversedBy.get(t.getId());
+            if (reversal != null) {
+                dto.setReversedByTxId(reversal);
+                dto.setVoidable(false);
+            }
+            return dto;
+        });
+    }
+
+    /** Sahifadagi yozuvlarning teskarilari (REVERSAL): asl id → teskari yozuv id (bitta so'rov). */
+    private Map<Long, Long> reversalsOf(List<CashTransaction> rows) {
+        List<Long> ids = rows.stream().map(CashTransaction::getId).toList();
+        if (ids.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, Long> out = new java.util.HashMap<>();
+        for (CashTransaction r : cashTransactionRepository.findByRelatedTxIdInAndType(ids, CashTransactionType.REVERSAL)) {
+            out.merge(r.getRelatedTxId(), r.getId(), Math::min);
+        }
+        return out;
     }
 
     @Transactional(readOnly = true)
@@ -710,6 +733,8 @@ public class CashRegisterService {
             dto.getCardPart(),
             null,
             category != null ? category : CashCategories.OTHER_INCOME);
+        tx.setManualEntry(Boolean.TRUE);
+        cashTransactionRepository.save(tx);
 
         auditCashTx(tx);
         return toTransactionDto(tx);
@@ -880,6 +905,8 @@ public class CashRegisterService {
             dto.getCardPart(),
             null,
             category.getCode());
+        tx.setManualEntry(Boolean.TRUE);
+        cashTransactionRepository.save(tx);
 
         auditCashTx(tx);
         return toTransactionDto(tx);
@@ -904,6 +931,100 @@ public class CashRegisterService {
         cashRegisterRepository.save(register);
 
         cashTransactionRepository.delete(tx);
+    }
+
+    /** Bekor qilish natijasi: asl yozuv ({@code reversedByTxId} to'ldirilgan), teskarisi, ogohlantirishlar. */
+    public record VoidResult(CashTransactionDto original, CashTransactionDto reversal, List<String> warnings) {
+    }
+
+    /** Bekor qilish sababi uzunligi chegarasi. */
+    public static final int VOID_REASON_MAX = 500;
+
+    /**
+     * {@code POST /transactions/{id}/void} (faqat SA): QO'LDA kiritilgan kirim yoki chiqimni bekor qiladi. Asl yozuv
+     * o'chirilmaydi va o'zgarmaydi — {@link #recordReversal} bilan teskari yozuv (REVERSAL, bugungi sana, izohda sabab)
+     * qo'shiladi, chelaklar ASL taqsimot bo'yicha qaytadi (to'lov / oylik bekor qilish bilan bir xil mexanizm, hisobotlar
+     * REVERSAL ni allaqachon ayiradi). Avtomatik yozuvlar (to'lov, imtihon, oylik, xarajat moduli, kitob, qaytarish,
+     * topshirish, REVERSAL) — 400 {@code cash.void.automatic}: ular o'z modulida bekor qilinadi. O'tkazma — 400
+     * {@code cash.void.transferNotSupported} (teskari o'tkazma qilinadi). Ikkinchi marta — 409.
+     */
+    @Transactional
+    @Audited(action = AuditAction.CASH_VOID, entity = "CashTransaction",
+        summary = "'Kassa yozuvi bekor qilindi: #' + #transactionId",
+        entityId = "#transactionId")
+    public VoidResult voidManualEntry(Long transactionId, String reason) {
+        if (!access.isDirector()) {
+            throw CodedException.forbidden("cash.void.superAdminOnly");
+        }
+        String why = reason != null ? reason.trim() : "";
+        if (why.isEmpty()) {
+            throw CodedException.badRequest("cash.void.reasonRequired");
+        }
+        if (why.length() > VOID_REASON_MAX) {
+            throw CodedException.badRequest("cash.void.reasonTooLong", VOID_REASON_MAX);
+        }
+        CashTransaction original = cashTransactionRepository.findById(transactionId)
+            .orElseThrow(() -> new ResourceNotFoundException("CashTransaction", transactionId));
+        // Kassa qatori qulfi: bir vaqtdagi ikki bekor qilish ketma-ket bo'ladi — ikkinchisi REVERSAL ni ko'radi (409)
+        billingLocks.lockCashRegister(original.getCashRegister().getId());
+        requireManualVoidable(original);
+        if (cashTransactionRepository.existsByRelatedTxIdAndType(original.getId(), CashTransactionType.REVERSAL)) {
+            throw new ConflictException("cash.void.alreadyVoided", String.valueOf(original.getId()));
+        }
+
+        ReversalResult r = recordReversal(original, "Bekor qilindi (SA): " + why);
+
+        AuditContext.label(original.getCashRegister().getName());
+        AuditContext.change("voided", false, true);
+        AuditContext.change("reason", null, why);
+        AuditContext.change("reversalTxId", null, r.transaction().getId());
+        Map<String, Object> audit = new LinkedHashMap<>();
+        audit.put("transactionId", original.getId());
+        audit.put("cashRegister", original.getCashRegister().getName());
+        audit.put("type", original.getType());
+        audit.put("amount", original.getAmount());
+        audit.put("paymentMethod", original.getPaymentMethod());
+        audit.put("cashPart", original.getCashPart());
+        audit.put("cardPart", original.getCardPart());
+        audit.put("category", original.getCategory());
+        audit.put("transactionName", original.getTransactionName());
+        audit.put("note", original.getNote());
+        audit.put("transactionDate", original.getTransactionDate());
+        AuditDiff.removed(audit);
+
+        CashTransactionDto originalDto = toTransactionDto(original);
+        originalDto.setReversedByTxId(r.transaction().getId());
+        originalDto.setVoidable(false);
+        return new VoidResult(originalDto, toTransactionDto(r.transaction()),
+            r.negativeBalance() ? List.of("cash.negativeBalance") : List.of());
+    }
+
+    /** Bekor qilinadigan qo'lda yozuv qoidasi (tuzilma bo'yicha ham — V104 belgisi yagona himoya emas). */
+    private void requireManualVoidable(CashTransaction t) {
+        boolean manual = Boolean.TRUE.equals(t.getManualEntry());
+        if (manual && t.getType() == CashTransactionType.TRANSFER) {
+            throw CodedException.badRequest("cash.void.transferNotSupported", String.valueOf(t.getId()));
+        }
+        if (!manual || !isManualShape(t)) {
+            throw CodedException.badRequest("cash.void.automatic", String.valueOf(t.getId()));
+        }
+        String code = t.getCategory();
+        CashCategory category = code != null ? categoryService.all().get(code) : null;
+        if (category != null && category.getScope() == com.crm.entity.enums.CashCategoryScope.SYSTEM) {
+            throw CodedException.badRequest("cash.void.automatic", String.valueOf(t.getId()));
+        }
+    }
+
+    /** Qo'lda kirim/chiqim shakli: bajarilgan, hech qanday modulga (to'lov, oylik, imtihon, kitob, REVERSAL) bog'lanmagan. */
+    private static boolean isManualShape(CashTransaction t) {
+        return (t.getType() == CashTransactionType.INCOME || t.getType() == CashTransactionType.EXPENSE)
+            && t.getStatus() == CashTransactionStatus.COMPLETED
+            && t.getPaymentId() == null
+            && t.getPayrollId() == null
+            && t.getExamRegistrationId() == null
+            && t.getBookSaleId() == null
+            && t.getBookSupplierPaymentId() == null
+            && t.getRelatedTxId() == null;
     }
 
     @Transactional
@@ -952,6 +1073,7 @@ public class CashRegisterService {
         outTx.setNote(dto.getNote());
         outTx.setTransactionDate(txDate);
         outTx.setCreatedBy(creator);
+        outTx.setManualEntry(Boolean.TRUE);
 
         CashTransaction inTx = new CashTransaction();
         inTx.setCashRegister(to);
@@ -965,6 +1087,7 @@ public class CashRegisterService {
         inTx.setNote(dto.getNote());
         inTx.setTransactionDate(txDate);
         inTx.setCreatedBy(creator);
+        inTx.setManualEntry(Boolean.TRUE);
 
         CashTransaction savedOut = cashTransactionRepository.save(outTx);
         // Kirim qatori chiqim qatoriga bog'lanadi — yo'nalish (IN) nomga emas, bog'lanishga tayanadi
@@ -1445,6 +1568,9 @@ public class CashRegisterService {
         dto.setHandoverId(t.getHandoverId());
         dto.setBookSaleId(t.getBookSaleId());
         dto.setBookSupplierPaymentId(t.getBookSupplierPaymentId());
+        dto.setManualEntry(Boolean.TRUE.equals(t.getManualEntry()));
+        // Ro'yxatda bekor qilinganlari keyin false qilinadi (withReversals)
+        dto.setVoidable(Boolean.TRUE.equals(t.getManualEntry()) && isManualShape(t));
         dto.setTransactionDate(t.getTransactionDate());
         dto.setCreatedAt(t.getCreatedAt());
         if (t.getCreatedBy() != null) {
