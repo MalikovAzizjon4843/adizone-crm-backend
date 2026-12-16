@@ -131,10 +131,11 @@ public class DirectorDashboardController {
             @RequestParam(name = "scope", required = false) String scope,
             @RequestParam(name = "minDays", required = false) Integer minDays,
             @RequestParam(name = "page", required = false) Integer page,
-            @RequestParam(name = "size", required = false) Integer size) {
+            @RequestParam(name = "size", required = false) Integer size,
+            @RequestParam(name = "includeFrozen", defaultValue = "false") boolean includeFrozen) {
         DirectorDashboardService.requireSection(Section.DEBTORS);
         return ok(debtorService.debtors(new DebtorService.Filter(DebtorService.Scope.parse(scope), minDays, null,
-            page, size != null ? size : 50), statusService.today()));
+            page, size != null ? size : 50, null, includeFrozen), statusService.today()));
     }
 
     @GetMapping("/attendance/lessons")

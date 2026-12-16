@@ -238,29 +238,45 @@ class BillingStatusTest extends AbstractBillingIT {
         today("01.10.2026");
 
         LocalDate today = d("01.10.2026");
-        long javaCount = inTx(() -> sgRepo.findAll().stream().filter(s -> status.isOverdue(s, today)).count());
-        long sqlCount = inTx(() -> sgRepo.count(Specification.where(status.overdue(today))));
+        // Muzlatilgan yozilma default doirada yo'q (2026-12-17) — Java predikati, SQL spec, ro'yxat, dashboard, KPI bir xil
+        long javaCount = inTx(() -> sgRepo.findAll().stream()
+            .filter(s -> status.isOverdue(s, today) && DebtorService.inScope(s, DebtorService.Scope.ACTIVE, false))
+            .count());
+        long sqlCount = inTx(() -> sgRepo.count(Specification.where(status.overdue(today))
+            .and(DebtorService.scopeSpec(DebtorService.Scope.ACTIVE, false))));
         long summary = debtors.debtorSummary(DebtorService.Filter.defaults(), today).totalDebtors();
         long dash = inTx(() -> dashboard.getStats().getDebtors());
         long anal = inTx(() -> analytics.getDashboard().getDebtorCount());
         long kpi = inTx(() -> sgRepo.countActivePaymentStatsGroupedByTeacher(status.overdueBefore(today)).stream()
             .mapToLong(r -> ((Number) r[4]).longValue()).sum());
 
-        assertThat(List.of(javaCount, sqlCount, summary, dash, anal, kpi)).containsOnly(4L);
+        assertThat(List.of(javaCount, sqlCount, summary, dash, anal, kpi)).containsOnly(3L);
+        // includeFrozen=true — muzlatilgan ham (Java ↔ SQL)
+        DebtorService.Filter withFrozen = new DebtorService.Filter(DebtorService.Scope.ACTIVE, null, null, null, null,
+            null, true);
+        long javaAll = inTx(() -> sgRepo.findAll().stream()
+            .filter(s -> status.isOverdue(s, today) && DebtorService.inScope(s, DebtorService.Scope.ACTIVE, true))
+            .count());
+        long sqlAll = inTx(() -> sgRepo.count(Specification.where(status.overdue(today))
+            .and(DebtorService.scopeSpec(DebtorService.Scope.ACTIVE, true))));
+        assertThat(List.of(javaAll, sqlAll, debtors.debtorSummary(withFrozen, today).totalDebtors())).containsOnly(4L);
         assertThat(sgNow(pending).getPaymentStatus()).isEqualTo(PaymentStatus.OVERDUE);
-        assertThat(sgNow(frozen).getPaymentStatus()).isEqualTo(PaymentStatus.OVERDUE);
+        assertThat(sgNow(frozen).getPaymentStatus()).isEqualTo(PaymentStatus.OVERDUE);   // balans/holat o'zgarmagan
         assertThat(sgNow(trial).getPaymentStatus()).isEqualTo(PaymentStatus.TRIAL);
         assertThat(sgNow(paid).getPaymentStatus()).isEqualTo(PaymentStatus.PAID);
 
         DebtorsListResponse list = debtors.debtors(DebtorService.Filter.defaults(), today);
-        assertThat(list.getStudents()).hasSize(4);
+        assertThat(list.getStudents()).hasSize(3);
+        assertThat(list.getFrozenDebtors()).isEqualTo(1);
+        assertThat(list.getFrozenDebt()).isEqualByComparingTo("630000");
         DebtorsListResponse.DebtorStudent row = list.getStudents().get(0);
         assertThat(row.getDebt()).isEqualByComparingTo("630000");
         assertThat(row.getTotalDebt()).isEqualByComparingTo(row.getDebt());
         assertThat(row.getDebtSince()).isEqualTo(d("15.09.2026"));
         assertThat(row.getDaysOverdue()).isEqualTo(16);
-        assertThat(list.getStudents().get(3).getDaysOverdue()).isEqualTo(1);     // 30.09 dan
-        assertThat(list.getTotalDebt()).isEqualByComparingTo("2520000");
+        assertThat(list.getStudents().get(2).getDaysOverdue()).isEqualTo(1);     // 30.09 dan
+        assertThat(list.getTotalDebt()).isEqualByComparingTo("1890000");
+        assertThat(debtors.debtors(withFrozen, today).getTotalDebt()).isEqualByComparingTo("2520000");
     }
 
     private Long enroll(Long teacher, Long course, String start, boolean trial) {

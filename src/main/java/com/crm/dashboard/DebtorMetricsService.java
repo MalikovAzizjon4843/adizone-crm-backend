@@ -62,6 +62,8 @@ public class DebtorMetricsService {
         Long cleared = null;
         if (yesterday != null && yesterday.studentIds() != null) {
             Set<Long> now = new HashSet<>(ids);
+            // Muzlatilgani uchun ro'yxatdan chiqqan — qarzdorlikdan chiqmagan (to'lov emas)
+            now.addAll(debtorService.frozenDebtorIds(today));
             cleared = yesterday.studentIds().stream().filter(id -> !now.contains(id)).count();
         }
         DebtorsSection s = new DebtorsSection(list.getTotalDebtors(), Money.normalize(Money.nz(list.getTotalDebt())),

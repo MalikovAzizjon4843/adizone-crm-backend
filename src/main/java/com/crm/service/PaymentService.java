@@ -356,9 +356,10 @@ public class PaymentService {
     }
 
     @Transactional(readOnly = true)
-    public Map<String, Object> getDebtorsSummary(DebtorService.Scope scope) {
+    public Map<String, Object> getDebtorsSummary(DebtorService.Scope scope, boolean includeFrozen) {
         return debtorService.debtorSummary(
-            new DebtorService.Filter(scope, null, null, null, null), billingStatusService.today()).toMap();
+            new DebtorService.Filter(scope, null, null, null, null, null, includeFrozen),
+            billingStatusService.today()).toMap();
     }
 
     private PaymentResponse toResponse(Payment p) {

@@ -25,6 +25,14 @@ public class DebtorsListResponse {
     private BigDecimal totalDebt;
     /** ACTIVE (default) yoki ALL. */
     private String scope;
+    /** {@code ?includeFrozen=true} — muzlatilgan yozilmalar ham ro'yxatda (default false — yo'q). */
+    private boolean includeFrozen;
+    /**
+     * Muzlatilgan yozilmasi qarzdor bo'lgan o'quvchilar soni va ulardagi qarz (shu {@code scope} da) — default ro'yxatga
+     * kirmaganlar ma'lumot uchun; {@code includeFrozen=true} da ular {@code totalDebtors} ichida ham.
+     */
+    private long frozenDebtors;
+    private BigDecimal frozenDebt;
     private int page;
     private int size;
     @Builder.Default
@@ -68,6 +76,10 @@ public class DebtorsListResponse {
         private String todayStatus;
         /** Oxirgi PRESENT / LATE sanasi (barcha guruhlari bo'yicha); hech kelmagan — null. */
         private LocalDate lastAttendedOn;
+        /** Qatordagi biror guruhi muzlatilgan (faqat {@code includeFrozen=true} da bo'lishi mumkin). */
+        private boolean frozen;
+        /** Eng erta muzlatilgan sana (muzlatilgan guruhi bo'lmasa null). */
+        private LocalDate frozenFrom;
     }
 
     @Data
@@ -87,5 +99,9 @@ public class DebtorsListResponse {
         private String todayStatus;
         /** Shu guruhdagi oxirgi PRESENT / LATE sanasi. */
         private LocalDate lastAttendedOn;
+        /** Yozilma muzlatilgan (faqat {@code includeFrozen=true} da). */
+        private boolean frozen;
+        /** Muzlatilgan sana ({@code frozen_from}). */
+        private LocalDate frozenFrom;
     }
 }

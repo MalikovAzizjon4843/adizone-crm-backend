@@ -174,7 +174,9 @@ public class GroupService {
         teacherAccessService.assertOwnsGroup(group);
         // Billing v2: SUSPENDED holati yo'q — guruhning OVERDUE (muddati o'tgan qarzli) SG lari (§4.5)
         LocalDate today = billingStatusService.today();
+        // Muzlatilgan yozilma — qarzdorlar hisobida emas (DebtorService.inScope, yagona qoida); yopilganlar — avvalgidek
         return studentGroupRepository.findWithDebtByGroupId(groupId).stream()
+            .filter(sg -> com.crm.billing.DebtorService.inScope(sg, com.crm.billing.DebtorService.Scope.ALL, false))
             .filter(sg -> billingStatusService.isOverdue(sg, today))
             .map(sg -> SuspendedStudentResponse.builder()
                 .studentId(sg.getStudent().getId())

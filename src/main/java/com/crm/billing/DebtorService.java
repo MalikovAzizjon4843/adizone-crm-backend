@@ -30,6 +30,11 @@ import java.util.TreeMap;
  * Dashboard, analitika, {@code /debtors}, {@code /debtors/summary}, Telegram eslatma
  * hammasi shu klassni chaqiradi; KPI SQL'i {@link BillingStatusService#overdueBefore}
  * bilan bir xil shartni ishlatadi.
+ *
+ * <p><b>Muzlatilgan yozilmalar</b> (xodimlar shikoyati 2026-12-17): default holatda qarzdorlar ro'yxati va soniga
+ * KIRMAYDI ({@link #inScope}, SQL ko'rinishi {@link #scopeSpec}). Qarz balansi o'zgarmaydi, hech narsa hisobdan
+ * chiqarilmaydi — {@code includeFrozen=true} bilan ro'yxatga qo'shiladi (qatorda {@code frozen} belgisi), xulosada
+ * alohida {@code frozenDebtors} / {@code frozenDebt}. Muzlatishdan qaytgach yozilma yana ko'rinadi.
  */
 @Service
 @RequiredArgsConstructor
@@ -81,7 +86,7 @@ public class DebtorService {
         }
         Map<Long, List<StudentGroup>> byStudent = new LinkedHashMap<>();
         for (StudentGroup sg : studentGroupRepository.findWithDebtByStudentIds(studentIds)) {
-            if (inScope(sg, Scope.ACTIVE)) {
+            if (inScope(sg, Scope.ACTIVE, false)) {
                 byStudent.computeIfAbsent(sg.getStudent().getId(), k -> new ArrayList<>()).add(sg);
             }
         }
@@ -119,10 +124,17 @@ public class DebtorService {
     /**
      * {@code today}: null — hammasi; {@code present} — bugun kelgan qarzdorlar (PRESENT yoki LATE); yoki aniq
      * {@link TodayStatus} nomi (masalan {@code ABSENT}, {@code NOT_MARKED}).
+     *
+     * @param includeFrozen muzlatilgan yozilmalar ham ({@code false} — default: ro'yxat va sonda yo'q)
      */
-    public record Filter(Scope scope, Integer minDays, Long groupId, Integer page, Integer size, String today) {
+    public record Filter(Scope scope, Integer minDays, Long groupId, Integer page, Integer size, String today,
+                         boolean includeFrozen) {
+        public Filter(Scope scope, Integer minDays, Long groupId, Integer page, Integer size, String today) {
+            this(scope, minDays, groupId, page, size, today, false);
+        }
+
         public Filter(Scope scope, Integer minDays, Long groupId, Integer page, Integer size) {
-            this(scope, minDays, groupId, page, size, null);
+            this(scope, minDays, groupId, page, size, null, false);
         }
 
         public static Filter defaults() {
@@ -130,21 +142,79 @@ public class DebtorService {
         }
     }
 
-    public record Summary(long totalDebtors, long overdue7Plus, BigDecimal totalDebt, BigDecimal closedDebt) {
+    /**
+     * @param closedDebt    yopilgan (muzlatilmagan) yozilmalar qarzi — ma'lumot uchun
+     * @param frozenDebtors muzlatilgan yozilmasi qarzdor (OVERDUE) bo'lgan o'quvchilar — default ro'yxatda yo'q;
+     *                      {@code includeFrozen=true} da ular {@code totalDebtors} ichida ham
+     * @param frozenDebt    shu o'quvchilarning muzlatilgan yozilmalaridagi qarz (Σ max(0, −balance))
+     */
+    public record Summary(long totalDebtors, long overdue7Plus, BigDecimal totalDebt, BigDecimal closedDebt,
+                          long frozenDebtors, BigDecimal frozenDebt, boolean includeFrozen) {
+        public Summary(long totalDebtors, long overdue7Plus, BigDecimal totalDebt, BigDecimal closedDebt) {
+            this(totalDebtors, overdue7Plus, totalDebt, closedDebt, 0, BigDecimal.ZERO, false);
+        }
+
         public Map<String, Object> toMap() {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("totalDebtors", totalDebtors);
             m.put("overdue7Plus", overdue7Plus);
             m.put("totalDebt", totalDebt);
             m.put("closedDebt", closedDebt);
+            m.put("frozenDebtors", frozenDebtors);
+            m.put("frozenDebt", frozenDebt);
+            m.put("includeFrozen", includeFrozen);
             return m;
         }
     }
 
+    // ── YAGONA doira (Java ↔ SQL) ──────────────────────────────────────
+
+    /**
+     * Qarzdorlar hisobiga kiradigan yozilma — ro'yxat, son, xulosa, davomat belgilari, guruh "to'xtatilganlar"i shu
+     * bilan. SQL ko'rinishi {@link #scopeSpec} (ekvivalentlik testi bor).
+     * <ul>
+     *   <li>{@code includeFrozen = false} — muzlatilgan yozilma ({@link EnrollmentLifecycleService#isFrozen}) kirmaydi;</li>
+     *   <li>{@link Scope#ACTIVE} — ochiq yozilma ({@link BillingStatusService#isOpen}), o'quvchi ACTIVE yoki FROZEN;</li>
+     *   <li>{@link Scope#ALL} — yopilganlari ham.</li>
+     * </ul>
+     */
+    public static boolean inScope(StudentGroup sg, Scope scope, boolean includeFrozen) {
+        if (!includeFrozen && EnrollmentLifecycleService.isFrozen(sg)) {
+            return false;
+        }
+        if (scope == Scope.ALL) {
+            return true;
+        }
+        StudentStatus st = sg.getStudent() != null ? sg.getStudent().getStatus() : null;
+        return BillingStatusService.isOpen(sg) && (st == StudentStatus.ACTIVE || st == StudentStatus.FROZEN);
+    }
+
+    /** {@link #inScope} ning SQL ko'rinishi (qarz sharti — {@link BillingStatusService#overdue} bilan birga). */
+    public static org.springframework.data.jpa.domain.Specification<StudentGroup> scopeSpec(Scope scope,
+                                                                                             boolean includeFrozen) {
+        return (root, query, cb) -> {
+            List<jakarta.persistence.criteria.Predicate> and = new ArrayList<>();
+            if (!includeFrozen) {
+                // NOT isFrozen: frozen_from yo'q va eski (v1) muzlatish emas (nofaol + exit_reason FROZEN)
+                and.add(cb.isNull(root.get("frozenFrom")));
+                and.add(cb.or(cb.isTrue(root.<Boolean>get("isActive")), cb.isNull(root.get("exitReason")),
+                    cb.notEqual(root.get("exitReason"), EnrollmentLifecycleService.EXIT_FROZEN)));
+            }
+            if (scope != Scope.ALL) {
+                and.add(cb.or(cb.isTrue(root.<Boolean>get("isActive")), cb.isNotNull(root.get("frozenFrom"))));
+                and.add(root.join("student").get("status").in(StudentStatus.ACTIVE, StudentStatus.FROZEN));
+            }
+            return cb.and(and.toArray(new jakarta.persistence.criteria.Predicate[0]));
+        };
+    }
+
+    // ── Ro'yxat va xulosa ──────────────────────────────────────────────
+
     @Transactional(readOnly = true)
     public DebtorsListResponse debtors(Filter filter, LocalDate today) {
         java.util.function.Predicate<TodayStatus> todayFilter = parseToday(filter.today());
-        List<DebtorsListResponse.DebtorStudent> all = collect(filter, today);
+        List<StudentGroup> withDebt = studentGroupRepository.findWithDebt();
+        List<DebtorsListResponse.DebtorStudent> all = collect(withDebt, filter, today);
         withToday(all, today);
         if (todayFilter != null) {
             all = all.stream().filter(r -> todayFilter.test(TodayStatus.valueOf(r.getTodayStatus()))).toList();
@@ -155,12 +225,15 @@ public class DebtorService {
             .skip((long) page * Math.max(size, 1))
             .limit(Math.max(size, 0))
             .toList();
-        Summary summary = summarize(all, filter, today);
+        Summary summary = summarize(all, withDebt, filter, today);
         return DebtorsListResponse.builder()
             .totalDebtors(summary.totalDebtors())
             .overdue7Plus(summary.overdue7Plus())
             .totalDebt(summary.totalDebt())
             .scope(filter.scope().name())
+            .includeFrozen(filter.includeFrozen())
+            .frozenDebtors(summary.frozenDebtors())
+            .frozenDebt(summary.frozenDebt())
             .page(page)
             .size(size)
             .students(new ArrayList<>(pageRows))
@@ -169,34 +242,60 @@ public class DebtorService {
 
     @Transactional(readOnly = true)
     public Summary debtorSummary(Filter filter, LocalDate today) {
-        return summarize(collect(filter, today), filter, today);
+        List<StudentGroup> withDebt = studentGroupRepository.findWithDebt();
+        return summarize(collect(withDebt, filter, today), withDebt, filter, today);
     }
 
-    /** Qarzdor o'quvchilar soni (dashboard, analitika). */
+    /** Qarzdor o'quvchilar soni (dashboard, analitika) — default doira, muzlatilganlarsiz. */
     @Transactional(readOnly = true)
     public long countDebtors(LocalDate today) {
         return debtorSummary(Filter.defaults(), today).totalDebtors();
     }
 
-    private Summary summarize(List<DebtorsListResponse.DebtorStudent> rows, Filter filter, LocalDate today) {
+    /**
+     * Muzlatilgan yozilmasi qarzdor (OVERDUE) bo'lgan o'quvchilar ({@link Scope#ACTIVE} doirasida) — default ro'yxatdan
+     * chiqarilganlar. Direktor dashboardi "bugun qarzdorlikdan chiqdi" sonidan ularni ajratadi (muzlatish — to'lov emas).
+     */
+    @Transactional(readOnly = true)
+    public java.util.Set<Long> frozenDebtorIds(LocalDate today) {
+        return frozenOverdue(studentGroupRepository.findWithDebt(), Scope.ACTIVE, today).keySet();
+    }
+
+    private Summary summarize(List<DebtorsListResponse.DebtorStudent> rows, List<StudentGroup> withDebt,
+                              Filter filter, LocalDate today) {
         BigDecimal total = rows.stream().map(DebtorsListResponse.DebtorStudent::getDebt)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
         long seven = rows.stream().filter(r -> r.getDaysOverdue() >= 7).count();
         BigDecimal closed = BigDecimal.ZERO;
-        if (filter.scope() == Scope.ACTIVE) {
-            for (StudentGroup sg : studentGroupRepository.findWithDebt()) {
-                if (!BillingStatusService.isOpen(sg)) {
-                    closed = closed.add(Money.nz(sg.getBalance()).negate());
-                }
+        for (StudentGroup sg : withDebt) {
+            if (!BillingStatusService.isOpen(sg) && !EnrollmentLifecycleService.isFrozen(sg)) {
+                closed = closed.add(Money.nz(sg.getBalance()).negate());
             }
         }
-        return new Summary(rows.size(), seven, total, closed);
+        Map<Long, List<StudentGroup>> frozen = frozenOverdue(withDebt, filter.scope(), today);
+        BigDecimal frozenDebt = frozen.values().stream().flatMap(List::stream)
+            .map(sg -> Money.nz(sg.getBalance()).negate())
+            .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return new Summary(rows.size(), seven, total, closed, frozen.size(), frozenDebt, filter.includeFrozen());
     }
 
-    private List<DebtorsListResponse.DebtorStudent> collect(Filter filter, LocalDate today) {
+    /** O'quvchi → uning qarzli muzlatilgan yozilmalari (kamida bittasi OVERDUE bo'lganlar). */
+    private Map<Long, List<StudentGroup>> frozenOverdue(List<StudentGroup> withDebt, Scope scope, LocalDate today) {
         Map<Long, List<StudentGroup>> byStudent = new LinkedHashMap<>();
-        for (StudentGroup sg : studentGroupRepository.findWithDebt()) {
-            if (!inScope(sg, filter.scope())) {
+        for (StudentGroup sg : withDebt) {
+            if (EnrollmentLifecycleService.isFrozen(sg) && inScope(sg, scope, true)) {
+                byStudent.computeIfAbsent(sg.getStudent().getId(), k -> new ArrayList<>()).add(sg);
+            }
+        }
+        byStudent.values().removeIf(sgs -> sgs.stream().noneMatch(sg -> statusService.isOverdue(sg, today)));
+        return byStudent;
+    }
+
+    private List<DebtorsListResponse.DebtorStudent> collect(List<StudentGroup> withDebt, Filter filter,
+                                                            LocalDate today) {
+        Map<Long, List<StudentGroup>> byStudent = new LinkedHashMap<>();
+        for (StudentGroup sg : withDebt) {
+            if (!inScope(sg, filter.scope(), filter.includeFrozen())) {
                 continue;
             }
             byStudent.computeIfAbsent(sg.getStudent().getId(), k -> new ArrayList<>()).add(sg);
@@ -224,14 +323,6 @@ public class DebtorService {
         return rows;
     }
 
-    private boolean inScope(StudentGroup sg, Scope scope) {
-        if (scope == Scope.ALL) {
-            return true;
-        }
-        StudentStatus st = sg.getStudent().getStatus();
-        return BillingStatusService.isOpen(sg) && (st == StudentStatus.ACTIVE || st == StudentStatus.FROZEN);
-    }
-
     private DebtorsListResponse.DebtorStudent toRow(Student s, List<StudentGroup> sgs, LocalDate debtSince,
                                                     long days, LocalDate today) {
         List<DebtorsListResponse.DebtorGroup> groups = sgs.stream()
@@ -245,8 +336,12 @@ public class DebtorService {
                 .daysOverdue(ChronoUnit.DAYS.between(sg.getDebtSince(), today))
                 .status(statusService.statusOf(sg.getBalance(), sg.getDebtSince(), today).name())
                 .closed(!BillingStatusService.isOpen(sg))
+                .frozen(EnrollmentLifecycleService.isFrozen(sg))
+                .frozenFrom(EnrollmentLifecycleService.isFrozen(sg) ? frozenOn(sg) : null)
                 .build())
             .toList();
+        LocalDate frozenFrom = groups.stream().map(DebtorsListResponse.DebtorGroup::getFrozenFrom)
+            .filter(java.util.Objects::nonNull).min(Comparator.naturalOrder()).orElse(null);
         BigDecimal debt = groups.stream().map(DebtorsListResponse.DebtorGroup::getDebt)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
         BigDecimal monthly = Money.nz(s.getMonthlyFee());
@@ -268,7 +363,17 @@ public class DebtorService {
             .monthsUnpaid(Math.max(monthsUnpaid, 1))
             .nextPaymentDate(debtSince)
             .groupName(groups.isEmpty() ? null : groups.get(0).getGroupName())
+            .frozen(groups.stream().anyMatch(DebtorsListResponse.DebtorGroup::isFrozen))
+            .frozenFrom(frozenFrom)
             .build();
+    }
+
+    /** Muzlatilgan sana: {@code frozen_from}; eski (v1) muzlatishda — chiqish sanasi. */
+    private static LocalDate frozenOn(StudentGroup sg) {
+        if (sg.getFrozenFrom() != null) {
+            return sg.getFrozenFrom();
+        }
+        return sg.getExitDate() != null ? sg.getExitDate() : sg.getLeaveDate();
     }
 
     /**

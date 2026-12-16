@@ -206,6 +206,7 @@ public interface StudentGroupRepository extends JpaRepository<StudentGroup, Long
      * Billing v2 (§4.5): debtor — SG darajasida OVERDUE, ya'ni
      * {@code balance < 0 AND debt_since < :overdueBefore} ({@code BillingStatusService.overdueBefore}).
      * paid — snapshot holati PAID; billable — sinovda emas.
+     * Muzlatilgan yozilma qarzdor sanalmaydi ({@code DebtorService.inScope} default doirasi, 2026-12-17).
      */
     @Query("""
         SELECT g.teacher.id,
@@ -215,6 +216,7 @@ public interface StudentGroupRepository extends JpaRepository<StudentGroup, Long
                SUM(CASE WHEN sg.isActive = true AND (sg.isTrial = false OR sg.isTrial IS NULL)
                         THEN 1 ELSE 0 END),
                SUM(CASE WHEN sg.balance < 0 AND sg.debtSince IS NOT NULL AND sg.debtSince < :overdueBefore
+                         AND sg.frozenFrom IS NULL
                         THEN 1 ELSE 0 END)
         FROM StudentGroup sg
         JOIN sg.group g

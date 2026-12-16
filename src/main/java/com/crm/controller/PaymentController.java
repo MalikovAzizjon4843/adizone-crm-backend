@@ -138,10 +138,13 @@ public class PaymentController {
             @RequestParam(name = "groupId", required = false) Long groupId,
             @RequestParam(name = "page", required = false) Integer page,
             @RequestParam(name = "size", required = false) Integer size,
-            @RequestParam(name = "today", required = false) String today) {
+            @RequestParam(name = "today", required = false) String today,
+            @RequestParam(name = "includeFrozen", defaultValue = "false") boolean includeFrozen) {
         // today=present — bugun kelgan qarzdorlar (PRESENT/LATE); yoki aniq holat: ABSENT, NOT_MARKED, NO_LESSON ...
+        // includeFrozen=true — muzlatilgan yozilmalar ham (qatorda frozen belgisi); default — yo'q
         return ResponseEntity.ok(ApiResponse.success(paymentService.getDebtors(
-            new DebtorService.Filter(DebtorService.Scope.parse(scope), minDays, groupId, page, size, today))));
+            new DebtorService.Filter(DebtorService.Scope.parse(scope), minDays, groupId, page, size, today,
+                includeFrozen))));
     }
 
     @GetMapping("/calculate-debt")
@@ -156,8 +159,9 @@ public class PaymentController {
     @GetMapping("/debtors/summary")
     @PreAuthorize("hasAnyRole('SUPER_ADMIN','ADMIN','ACCOUNTANT')")
     public ResponseEntity<ApiResponse<Map<String, Object>>> getDebtorsSummary(
-            @RequestParam(name = "scope", required = false) String scope) {
+            @RequestParam(name = "scope", required = false) String scope,
+            @RequestParam(name = "includeFrozen", defaultValue = "false") boolean includeFrozen) {
         return ResponseEntity.ok(ApiResponse.success(
-            paymentService.getDebtorsSummary(DebtorService.Scope.parse(scope))));
+            paymentService.getDebtorsSummary(DebtorService.Scope.parse(scope), includeFrozen)));
     }
 }

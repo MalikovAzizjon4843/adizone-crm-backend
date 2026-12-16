@@ -10,6 +10,53 @@
 > - 3-bo'lim → §9.9
 > - 4-bo'lim → §9.10
 
+## Yangilanishlar (2026-12-17): muzlatilgan qarzdorlar ro'yxatda yo'q (`includeFrozen`), tugatish sanasi va unfreeze langari
+
+**Shikoyat (prod, 17.12.2026):** A) qarzi bor o'quvchi muzlatilsa qarzdorlar ro'yxatida qolardi; B) MONTHLY 700 000
+(dars narxi 60 000) o'quvchi to'lov kuni "4 dars kelib ketaman" deb 240 000 to'ladi — qarzdorlarda turibdi; C) unfreeze'da
+to'lov sanasiga qaysi kun qo'yiladi.
+
+**Diagnoz.**
+- **A.** Qarzdor ta'rifi bitta joyda — `billing/DebtorService` (ro'yxat, xulosa, `countDebtors` → dashboard, analitika,
+  direktor dashboardi, Telegram eslatma, davomat/qo'ng'iroq belgilari). Default doira (`Scope.ACTIVE`) "ochiq" yozilmalar
+  edi: `is_active OR frozen_from IS NOT NULL` — muzlatish yozilmani yopmaydi, shuning uchun muzlatilgan qarzli yozilma
+  ro'yxatda va sonda qolardi. Alohida SQL: o'qituvchi KPI (`StudentGroupRepository.countActivePaymentStatsGroupedByTeacher`,
+  muzlatilgan ham sanalardi) va guruh "to'xtatilganlari" (`GET /api/groups/{id}/suspended-students`, filtrsiz).
+- **B.** Mexanizm bor va to'g'ri ishlaydi: davr (700 000) yozilgandan KEYIN `PATCH /api/students/{id}/groups/{sgId}/planned-end`
+  (`date` = oxirgi dars kuni) — `LastPeriodRecalcService` davrni `darslar[davr boshi, date] × dars narxi` ga qayta hisoblaydi
+  (4 × 60 000 = 240 000), farq 460 000 asl PERIOD_CHARGE ga bog'langan PERIOD_REFUND — balans 0, qarzdor emas; `date` kuni
+  yozilma GRADUATED bilan yopiladi, keyingi davr yozilmaydi. Qo'lda summa (`manualAmount`, izoh majburiy) ham xuddi shunday.
+  Kod xatosi yo'q (test bilan isbotlandi: `FrozenDebtorsTest.b_*`) — prod'da sana qo'yilmagan, faqat to'lov olingan.
+  Dars narxi: yozilmaning `lessonPrice` i, bo'lmasa `oylik / lessons_per_month` (700 000 / 12 = 58 333 → 233 333) — aniq
+  240 000 kerak bo'lsa `manualAmount`.
+- **C.** `POST /api/students/{id}/unfreeze` `paymentStartDate` — **yangi to'lov langari: o'quvchi darsga qaytgan kun**
+  (bo'sh — bugun). Shu kundan to'liq davr yoziladi, keyingi to'lov kunlari — har oyning shu sanasi. Muzlatish
+  `frozen_from` dan keyingi kunlarni PERIOD_REFUND bilan qaytargan; ruxsat etilgan eng erta langar
+  `max(muzlatilgan kun, yozilgan davrlar bilan ustma-ust emas)` (`resumeEarliestAnchor`, aks holda 409
+  `billing.anchor.overlap`) — ikki marta hisob yo'q, muzlatilgan vaqt hisoblanmaydi. **Xavf:** kelajakdagi sana (masalan
+  "+1 oy") taqiqlanmagan — qaytgan kun bilan tanlangan sana orasidagi kunlar TEKIN bo'ladi; o'tgan sana (qaytgan kundan
+  oldin, muzlatilgan kundan keyin) — muzlatilgan kunlar ham hisoblanadi.
+
+**Tuzatish (A), migratsiya yo'q.** Yagona doira: `DebtorService.inScope(sg, scope, includeFrozen)` va uning SQL ko'rinishi
+`DebtorService.scopeSpec` (ekvivalentlik testi). Default `includeFrozen = false` — muzlatilgan yozilma
+(`EnrollmentLifecycleService.isFrozen`: `frozen_from` bor yoki eski v1 — nofaol + `exit_reason = 'FROZEN'`) ro'yxat, son,
+xulosa, dashboard, analitika, direktor dashboardi, Telegram eslatma, davomat/qo'ng'iroq belgilari, o'qituvchi KPI va guruh
+"to'xtatilganlari"da yo'q. Balans, ledger, `payment_status` o'zgarmaydi. Unfreeze'dan keyin yana ko'rinadi.
+Diagnoz: `docs/ops/frozen-debtors-diag.sql` (READ ONLY).
+
+| Metod | Yo'l | Rollar | Izoh |
+|---|---|---|---|
+| GET | `/api/payments/debtors` | SA, A, ACC (avvalgidek) | Yangi query `includeFrozen:boolean` (default `false`). Javobda yangi: `includeFrozen`, `frozenDebtors` (muzlatilgan yozilmasi OVERDUE bo'lgan o'quvchilar soni, shu `scope` da), `frozenDebt`; `students[].frozen`, `students[].frozenFrom` (eng erta), `students[].groups[].frozen`, `groups[].frozenFrom`. `includeFrozen=true` — muzlatilganlar `totalDebtors`/`totalDebt` ichida |
+| GET | `/api/payments/debtors/summary` | SA, A, ACC | Yangi query `includeFrozen` (default `false`). Javob: `{totalDebtors, overdue7Plus, totalDebt, closedDebt, frozenDebtors, frozenDebt, includeFrozen}`. `closedDebt` — yopilgan, muzlatilmagan yozilmalar qarzi (endi `scope` dan qat'i nazar hisoblanadi; ilgari faqat ACTIVE da, ALL da 0) |
+| GET | `/api/dashboard/director/debtors` | SA | Yangi query `includeFrozen` (default `false`), javob — yuqoridagi kabi |
+| GET | `/api/dashboard/director?…` | SA | `debtors.count/amount/overdue7Plus` — muzlatilganlarsiz. `clearedToday` — kechagi ro'yxatda bo'lib bugun muzlatilgani uchun chiqqan o'quvchi "to'lab chiqdi" sanalmaydi. `closedDebt` endi haqiqiy qiymat (ilgari doim 0) |
+| GET | `/api/dashboard/stats`, `/api/analytics/*` (`debtors`, `debtorCount`) | (avvalgidek) | `countDebtors` — muzlatilganlarsiz (ro'yxat bilan bir xil son) |
+| GET | `/api/groups/{id}/suspended-students` | (avvalgidek) | Muzlatilgan yozilmalar chiqarildi (yopilganlar — avvalgidek) |
+| GET | `/api/analytics/staff` (o'qituvchi qarzdorlar soni) | (avvalgidek) | Muzlatilgan yozilma qarzdor sanalmaydi |
+
+**Xodimlarga qoida (C):** "Muzlatishdan chiqarish"da to'lov sanasiga o'quvchi darsga **haqiqatda qaytgan kunni** qo'ying
+(bugun qaytgan bo'lsa — bo'sh qoldiring); "+1 oy" yoki eski to'lov kunini qo'ymang.
+
 ## Yangilanishlar (2026-12-16): Online usuli bilan qo'lda chiqim / o'tkazma, qo'lda kassa yozuvini bekor qilish (V104)
 
 **Hodisa (prod, 14.12.2026):** "Direktor kassasi" → Chiqim formasida Online (CLICK/PAYME/UZUM) usuli yo'q edi; Online
@@ -989,7 +1036,7 @@ PER_LESSON yozilmalar retention'ga kirmaydi.
 | `GET /api/attendance/group/{groupId}?date` (SA, A, T), `POST /api/attendance/mark` javobi | `debtor`, `debtSince`, `debtDays`, `debtAmount`, `studentDebtor`, `studentDebtSince`, `studentDebtDays`, `studentDebtAmount`, `otherGroupDebt` | `debtor*` — shu guruh yozilmasi; `studentDebtor*` — o'quvchi bo'yicha (boshqa guruhdagi qarz ham); `otherGroupDebt` — boshqa guruhda OVERDUE. **Summa** (`debtAmount`, `studentDebtAmount`) — faqat SA / ADMIN / ACCOUNTANT, **TEACHER uchun null**. Oylik jurnal (frontend `AttendanceJournalPage` — har sana uchun shu endpoint) ham shu maydonlar bilan |
 | `GET /api/app/teacher/attendance/{groupId}`, `PUT` javobi (Mini App o'qituvchi) | `debtor`, `debtSince`, `debtDays`, `studentDebtor`, `studentDebtDays`, `otherGroupDebt`, `debtAmount` (har doim null) | [miniapp-api.md](../design/miniapp-api.md) §7 |
 | `GET /api/payments/debtors?…&today=` (SA, A, ACC) | qatorda `todayStatus`, `lastAttendedOn`; `groups[]` da ham `todayStatus`, `lastAttendedOn` | `todayStatus`: `PRESENT` / `LATE` / `ABSENT` / `EXCUSED` (bugungi davomat), `NOT_MARKED` (bugun dars bor, davomat yo'q), `NO_LESSON`; o'quvchi qatorida — guruhlari ichida eng "kelgan" (shu tartib). `lastAttendedOn` — oxirgi PRESENT/LATE (barcha guruhlar). Filtr `today=present` — bugun kelgan (PRESENT + LATE) qarzdorlar; aniq holat nomi ham (`today=NOT_MARKED`); noto'g'ri — 400 `debtors.today.invalid`. `totalDebtors`, `totalDebt` — filtrdan keyingi to'plam |
-| `GET /api/dashboard/director/debtors` | o'sha maydonlar | Filtr parametri yo'q |
+| `GET /api/dashboard/director/debtors` | o'sha maydonlar | Filtr parametri yo'q (2026-12-17 dan `includeFrozen` — yuqoridagi bo'lim) |
 
 ## Yangilanishlar (2026-10-24, kitoblar ombori — 2-bosqich, V87)
 
@@ -3048,9 +3095,9 @@ Shablon yuklab olish endpointi lid importi uchun YO'Q (amoCRM eksport fayli kuti
 | POST | `/api/payments` | `createPayment` (`:83-88`) | SA, A, ACC | body: `PaymentRequest` (`@Valid`) | `ApiResponse<PaymentResponse>`, **201**, message `"Payment recorded"` | yo'q | Ledger, Income, kassa, bonus/jarima qo'llash, jadval qayta hisobi (`PaymentService.java:78-194`); **2026-10-05:** sana > bugun → 400 `payment.date.future`, sana < bugun — faqat SA (403 `payment.date.pastNotAllowed`) |
 | GET | `/api/payments/student/{studentId}` | `getStudentPayments` (`:90-93`) | **SA, A, SALES_MANAGER, ACC** (faqat URL qoidasi — `@PreAuthorize` YO'Q) | path: `studentId:Long` | `ApiResponse<List<PaymentResponse>>` | yo'q; `paymentDate DESC` (`PaymentService.java:444-447`) | Mavjud bo'lmagan student → bo'sh ro'yxat |
 | GET | `/api/payments/expected` | `getExpected` (`:95-102`) | SA, A, ACC | query: `from:LocalDate?`, `to:LocalDate?` (ISO DATE, `@DateTimeFormat` → noto'g'ri → 400). Default: `from = ertaga`, `to = bugun + 30` | `ApiResponse<ExpectedPaymentsResponse>` | yo'q | **2026-10-04 (R2):** har yozilma bitta, sana > bugun; qarzdor ham keyingi davri bilan (`students[].debt`); guruh `end_date` dan keyin — yo'q. [billing-v2 §14.2](../design/billing-v2.md) |
-| GET | `/api/payments/debtors` | `getDebtors` (`:104-108`) | SA, A, ACC | — | `ApiResponse<DebtorsListResponse>` | yo'q | |
+| GET | `/api/payments/debtors` | `getDebtors` (`:104-108`) | SA, A, ACC | query: `scope`, `minDays`, `groupId`, `page`, `size`, `today`, `includeFrozen:boolean` (default false — muzlatilgan yozilmalar yo'q; 2026-12-17) | `ApiResponse<DebtorsListResponse>` | yo'q | |
 | GET | `/api/payments/calculate-debt` | `calculateDebt` (`:110-117`) | SA, A, ACC | query: `studentId:Long` **required**, `groupId:Long` **required** | `ApiResponse<Map<String,Object>>` — pastda | yo'q | Eski formula (kun/30 × narx), ledger bilan mos emas |
-| GET | `/api/payments/debtors/summary` | `getDebtorsSummary` (`:119-124`) | SA, A, ACC | — | `ApiResponse<Map<String,Object>>`: `{totalDebtors:long, overdue7Plus:long, totalDebt:BigDecimal}` (`service/PaymentScheduleService.java:813-820`) | yo'q | |
+| GET | `/api/payments/debtors/summary` | `getDebtorsSummary` (`:119-124`) | SA, A, ACC | query: `scope`, `includeFrozen:boolean` (default false; 2026-12-17) | `ApiResponse<Map<String,Object>>`: `{totalDebtors:long, overdue7Plus:long, totalDebt:BigDecimal, closedDebt, frozenDebtors:long, frozenDebt, includeFrozen}` (`billing/DebtorService.Summary`) | yo'q | |
 
 Eslatma: To'lovni **tahrirlash / o'chirish / bekor qilish endpointi YO'Q** (controllerda faqat GET/POST).
 
